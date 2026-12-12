@@ -92,6 +92,7 @@ function BookCover({
       src={src}
       alt={`${title} by ${author}`}
       loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={`${className} rounded-xl object-cover bg-[#12151E] border border-white/[0.08]`}
@@ -694,8 +695,17 @@ export function BeatsAudiobooksHomeView({
                 ))}
               </div>
             ) : (homeData?.featured ?? []).length === 0 ? (
-              <div className="rounded-xl bg-[#0A0C12] border border-white/[0.07] p-6 text-center text-xs text-zinc-400">
-                No recordings found in {activeLanguage} yet. Try searching or switching to All Languages.
+              <div className="rounded-xl bg-[#0A0C12] border border-white/[0.07] p-6 text-center space-y-2.5 text-xs text-zinc-400">
+                <p>Loading public-domain books for {activeLanguage}...</p>
+                {activeLanguage !== 'English' && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectLanguage('English')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EA843D] text-[#050507] font-bold text-xs cursor-pointer"
+                  >
+                    Switch to English Classics
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-2.5 md:gap-3 lg:gap-4">

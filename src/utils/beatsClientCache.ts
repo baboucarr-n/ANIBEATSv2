@@ -32,6 +32,7 @@ export interface CachedUnifiedPlayResponse {
   title: string;
   artist: string;
   videoId?: string;
+  youtubeAlts?: string[];
   artworkUrl?: string;
   durationSec?: number;
   cached?: boolean;
@@ -41,6 +42,7 @@ const CACHE_PREFIX = 'anibeats:cache:v1:';
 const QUALITY_STORAGE_KEY = 'anibeats:audio-quality:v1';
 const PLAYED_SONGS_STORAGE_KEY = 'anibeats:played-songs:v1';
 const MAX_PLAYED_SONGS_CACHE = 50;
+const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface StoredEnvelope<T> {
@@ -72,19 +74,25 @@ function readEnvelope<T>(key: string): T | null {
     memoryCache.delete(fullKey);
   }
   if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(fullKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredEnvelope<T>;
-    if (!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now) {
-      window.localStorage.removeItem(fullKey);
-      return null;
+
+  // Check sessionStorage first, then localStorage
+  const stores = [window.sessionStorage, window.localStorage];
+  for (const store of stores) {
+    try {
+      const raw = store?.getItem(fullKey);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as StoredEnvelope<T>;
+      if (!parsed || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now) {
+        store.removeItem(fullKey);
+        continue;
+      }
+      memoryCache.set(fullKey, parsed);
+      return parsed.data;
+    } catch {
+      // continue to next store
     }
-    memoryCache.set(fullKey, parsed);
-    return parsed.data;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 function evictOldestCacheEntries(count = 6): void {
@@ -114,7 +122,7 @@ function evictOldestCacheEntries(count = 6): void {
   }
 }
 
-function writeEnvelope<T>(key: string, data: T, ttlMs = DAY_MS): void {
+function writeEnvelope<T>(key: string, data: T, ttlMs = HOUR_MS): void {
   const fullKey = `${CACHE_PREFIX}${key}`;
   const now = Date.now();
   const env: StoredEnvelope<T> = {
@@ -126,13 +134,18 @@ function writeEnvelope<T>(key: string, data: T, ttlMs = DAY_MS): void {
   if (typeof window === 'undefined') return;
   const serialized = JSON.stringify(env);
   try {
+    window.sessionStorage.setItem(fullKey, serialized);
+  } catch {
+    // ignore sessionStorage quota
+  }
+  try {
     window.localStorage.setItem(fullKey, serialized);
   } catch {
     evictOldestCacheEntries(8);
     try {
       window.localStorage.setItem(fullKey, serialized);
     } catch {
-      // keep in memoryCache even if localStorage is full
+      // keep in memoryCache/sessionStorage even if localStorage is full
     }
   }
 }
@@ -175,7 +188,7 @@ export function setCachedLiveTrending(
   data: LiveTrendingPageResponse
 ): void {
   if (!Array.isArray(data.songs) || data.songs.length === 0) return;
-  writeEnvelope(`live-trending:${page}`, data, DAY_MS);
+  writeEnvelope(`live-trending:${page}`, data, HOUR_MS);
 }
 
 export function getCachedLiveRoom(
@@ -192,7 +205,7 @@ export function setCachedLiveRoom(
   data: LivePaginatedSongsResponse
 ): void {
   if (!roomKey || !Array.isArray(data.songs) || data.songs.length === 0) return;
-  writeEnvelope(`live-room:${roomKey}:${page}`, data, DAY_MS);
+  writeEnvelope(`live-room:${roomKey}:${page}`, data, HOUR_MS);
 }
 
 export function getCachedGlobalSearch(
@@ -211,7 +224,7 @@ export function setCachedGlobalSearch(
 ): void {
   const norm = query.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!norm || !Array.isArray(data.songs) || data.songs.length === 0) return;
-  writeEnvelope(`gsearch:${norm}:${page}`, data, DAY_MS);
+  writeEnvelope(`gsearch:${norm}:${page}`, data, HOUR_MS);
 }
 
 export function getCachedNewReleases(page = 1): NewReleasesPageResponse | null {
@@ -225,7 +238,7 @@ export function setCachedNewReleases(
 ): void {
   if (!Array.isArray(data.songs) || data.songs.length === 0) return;
   const dateKey = data.dateKey || new Date().toISOString().slice(0, 10);
-  writeEnvelope(`new-rel:${dateKey}:${page}`, data, DAY_MS);
+  writeEnvelope(`new-rel:${dateKey}:${page}`, data, HOUR_MS);
 }
 
 export function getSavedAudioQuality(): AudioQualityMode {
@@ -436,8 +449,6 @@ export function resolveUnifiedPlayWithSessionCache(params: {
     query.set('exclude', params.excludeSources.join(','));
   }
 
-  const excluded = new Set(params.excludeSources ?? []);
-
   const promise = (async (): Promise<CachedUnifiedPlayResponse | null> => {
     const apiData = await fetchApiJsonIfAvailable<CachedUnifiedPlayResponse>(
       `/api/play?${query.toString()}`,
@@ -450,22 +461,8 @@ export function resolveUnifiedPlayWithSessionCache(params: {
       return apiData;
     }
 
-    // Static Vercel fallback (zero backend):
-    // 1) If track has a verified YouTube ID & no direct full MP3 audioUrl & YouTube hasn't failed,
-    //    let startUnifiedAudioStream trigger onFallback() -> full-length YouTube audio first!
-    // 2) For Search tracks (no youtubeId), Free Library/Audius tracks, or after YT failure,
-    //    resolve full Audius stream or iTunes/Deezer preview directly in browser.
-    const hasFullDirectAudio = Boolean(params.audioUrl?.trim());
-    const canTryYoutubeFull = Boolean(
-      params.youtubeId &&
-        !hasFullDirectAudio &&
-        !excluded.has('youtube-audio') &&
-        !params.preload
-    );
-    if (canTryYoutubeFull) {
-      return null;
-    }
-
+    // Browser playback priority (zero backend / Vercel):
+    // 1) Audius / Jamendo full free stream -> 2) YouTube Music full audio -> 3) 30s Preview fallback
     const browserData = await resolvePlayInBrowser({
       title: params.title,
       artist: params.artist,
@@ -475,6 +472,7 @@ export function resolveUnifiedPlayWithSessionCache(params: {
       previewUrl: params.previewUrl,
       quality: params.quality,
       excludeSources: params.excludeSources,
+      skipNetworkYtResolve: Boolean(params.preload),
     });
     if (browserData?.url && !hasExcludes) {
       setCachedPlayResolution(songKey, browserData);

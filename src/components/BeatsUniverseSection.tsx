@@ -2499,7 +2499,7 @@ export function BeatsUniverseSection() {
     if (cached?.songs?.length) {
       setLiveSearchData(cached);
       setLiveSearchLoading(false);
-      sonicPlayerRef.current?.preloadSongsBatch?.(cached.songs.slice(0, 3));
+      sonicPlayerRef.current?.preloadSongsBatch?.(cached.songs.slice(0, 2));
       return;
     }
 
@@ -2520,7 +2520,7 @@ export function BeatsUniverseSection() {
           setLiveSearchData(data);
           if (data.songs.length > 0) {
             setCachedGlobalSearch(cleanQ, searchPage, data);
-            sonicPlayerRef.current?.preloadSongsBatch?.(data.songs.slice(0, 3));
+            sonicPlayerRef.current?.preloadSongsBatch?.(data.songs.slice(0, 2));
           }
         })
         .catch(() => {
@@ -2529,7 +2529,7 @@ export function BeatsUniverseSection() {
         .finally(() => {
           if (!controller.signal.aborted) setLiveSearchLoading(false);
         });
-    }, 90);
+    }, 300);
 
     return () => {
       window.clearTimeout(timer);

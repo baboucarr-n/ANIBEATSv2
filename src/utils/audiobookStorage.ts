@@ -14,6 +14,19 @@ import {
   type BestsellerSummaryProgress,
   type WantToReadItem,
 } from '../types/audiobooks';
+import {
+  fetchApiJsonIfAvailable,
+  isBackendApiUnavailable,
+} from './browserMusicApi';
+import {
+  fetchAudiobookCategoryInBrowser,
+  fetchAudiobookDetailInBrowser,
+  fetchAudiobookHomeInBrowser,
+  fetchAudiobookLearnTextInBrowser,
+  fetchBestsellerDetailInBrowser,
+  searchAudiobooksInBrowser,
+  translateAudiobookWordInBrowser,
+} from './browserAudiobooksApi';
 
 const SYNC_STORAGE_KEY = 'anibeats_audiobooks_sync_v1';
 const PREFERRED_LANG_STORAGE_KEY = 'anibeats_ab_lang_v1';
@@ -36,6 +49,10 @@ export function formatAudiobookTimestamp(totalSec: number): string {
 export function buildAudiobookStreamProxyUrl(rawArchiveUrl: string): string {
   const clean = String(rawArchiveUrl ?? '').trim();
   if (!clean) return '';
+  // On static Vercel (no /api/* server), stream Archive MP3 directly in <audio>
+  if (isBackendApiUnavailable()) {
+    return clean;
+  }
   return `/api/audiobooks/stream?url=${encodeURIComponent(clean)}`;
 }
 
@@ -302,31 +319,24 @@ export function toggleLocalSummaryIdeaRead(
 export async function fetchAudiobookSyncRemote(
   username: string
 ): Promise<AudiobookUserSyncPayload | null> {
-  try {
-    const res = await fetch(`/api/audiobooks/sync?username=${encodeURIComponent(username || 'guest')}`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { sync?: AudiobookUserSyncPayload };
-    return data.sync ?? null;
-  } catch {
-    return null;
-  }
+  const data = await fetchApiJsonIfAvailable<{ sync?: AudiobookUserSyncPayload }>(
+    `/api/audiobooks/sync?username=${encodeURIComponent(username || 'guest')}`
+  );
+  return data?.sync ?? null;
 }
 
 export async function saveAudiobookSyncRemote(
   sync: AudiobookUserSyncPayload
 ): Promise<AudiobookUserSyncPayload | null> {
-  try {
-    const res = await fetch('/api/audiobooks/sync', {
+  const data = await fetchApiJsonIfAvailable<{ sync?: AudiobookUserSyncPayload }>(
+    '/api/audiobooks/sync',
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: sync.username || 'guest', sync }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { sync?: AudiobookUserSyncPayload };
-    return data.sync ?? null;
-  } catch {
-    return null;
-  }
+    }
+  );
+  return data?.sync ?? null;
 }
 
 function readBrowserJsonCache<T>(key: string): T | null {
@@ -364,13 +374,19 @@ export function getCachedAudiobookHome(language = 'English'): AudiobookHomeRespo
 
 export async function fetchAudiobookHomeApi(language = 'English'): Promise<AudiobookHomeResponse> {
   const cleanLang = language || 'English';
-  const res = await fetch(`/api/audiobooks/home?language=${encodeURIComponent(cleanLang)}`);
-  if (!res.ok) throw new Error('Failed to load audiobooks home');
-  const data = (await res.json()) as AudiobookHomeResponse;
-  if (data.featured?.length) {
-    writeBrowserJsonCache(`home:${cleanLang.toLowerCase()}`, data);
+  const serverData = await fetchApiJsonIfAvailable<AudiobookHomeResponse>(
+    `/api/audiobooks/home?language=${encodeURIComponent(cleanLang)}`,
+    { timeoutMs: 4500 }
+  );
+  if (serverData && Array.isArray(serverData.featured) && serverData.featured.length > 0) {
+    writeBrowserJsonCache(`home:${cleanLang.toLowerCase()}`, serverData);
+    return serverData;
   }
-  return data;
+  const browserData = await fetchAudiobookHomeInBrowser(cleanLang);
+  if (browserData.featured?.length) {
+    writeBrowserJsonCache(`home:${cleanLang.toLowerCase()}`, browserData);
+  }
+  return browserData;
 }
 
 export function getCachedAudiobookCategory(
@@ -389,15 +405,19 @@ export async function fetchAudiobookCategoryApi(
   language = 'English'
 ): Promise<AudiobookPageResponse> {
   const cleanLang = language || 'English';
-  const res = await fetch(
-    `/api/audiobooks/categories?category=${encodeURIComponent(category)}&language=${encodeURIComponent(cleanLang)}&page=${page}&limit=${limit}`
+  const serverData = await fetchApiJsonIfAvailable<AudiobookPageResponse>(
+    `/api/audiobooks/categories?category=${encodeURIComponent(category)}&language=${encodeURIComponent(cleanLang)}&page=${page}&limit=${limit}`,
+    { timeoutMs: 4500 }
   );
-  if (!res.ok) throw new Error('Failed to load category audiobooks');
-  const data = (await res.json()) as AudiobookPageResponse;
-  if (data.books?.length) {
-    writeBrowserJsonCache(`cat:${cleanLang.toLowerCase()}:${category}:${page}`, data);
+  if (serverData && Array.isArray(serverData.books) && serverData.books.length > 0) {
+    writeBrowserJsonCache(`cat:${cleanLang.toLowerCase()}:${category}:${page}`, serverData);
+    return serverData;
   }
-  return data;
+  const browserData = await fetchAudiobookCategoryInBrowser(category, page, limit, cleanLang);
+  if (browserData.books?.length) {
+    writeBrowserJsonCache(`cat:${cleanLang.toLowerCase()}:${category}:${page}`, browserData);
+  }
+  return browserData;
 }
 
 export async function searchAudiobooksApi(
@@ -408,12 +428,14 @@ export async function searchAudiobooksApi(
   signal?: AbortSignal
 ): Promise<AudiobookPageResponse> {
   const cleanLang = language || 'English';
-  const res = await fetch(
+  const serverData = await fetchApiJsonIfAvailable<AudiobookPageResponse>(
     `/api/audiobooks/search?q=${encodeURIComponent(query)}&language=${encodeURIComponent(cleanLang)}&page=${page}&limit=${limit}`,
-    { signal }
+    { signal, timeoutMs: 4500 }
   );
-  if (!res.ok) throw new Error('Failed to search audiobooks');
-  return (await res.json()) as AudiobookPageResponse;
+  if (serverData && (Array.isArray(serverData.books) || Array.isArray(serverData.bestsellerMatches))) {
+    return serverData;
+  }
+  return searchAudiobooksInBrowser(query, page, limit, cleanLang, signal);
 }
 
 export function getCachedAudiobookDetail(bookId: string): AudiobookDetail | null {
@@ -421,11 +443,19 @@ export function getCachedAudiobookDetail(bookId: string): AudiobookDetail | null
 }
 
 export async function fetchAudiobookDetailApi(bookId: string): Promise<AudiobookDetail | null> {
-  const res = await fetch(`/api/audiobooks/${encodeURIComponent(bookId)}`);
-  if (!res.ok) return null;
-  const data = (await res.json()) as { book?: AudiobookDetail };
-  if (data.book) writeBrowserJsonCache(`book:${bookId}`, data.book);
-  return data.book ?? null;
+  const serverData = await fetchApiJsonIfAvailable<{ book?: AudiobookDetail }>(
+    `/api/audiobooks/${encodeURIComponent(bookId)}`,
+    { timeoutMs: 4500 }
+  );
+  if (serverData?.book && serverData.book.chapters?.length > 0) {
+    writeBrowserJsonCache(`book:${bookId}`, serverData.book);
+    return serverData.book;
+  }
+  const browserBook = await fetchAudiobookDetailInBrowser(bookId);
+  if (browserBook && browserBook.chapters?.length > 0) {
+    writeBrowserJsonCache(`book:${bookId}`, browserBook);
+  }
+  return browserBook;
 }
 
 export async function fetchAudiobookLearnTextApi(
@@ -437,26 +467,22 @@ export async function fetchAudiobookLearnTextApi(
   const cached = readBrowserJsonCache<AudiobookLearnTextResponse>(cacheKey);
   if (cached) return cached;
 
-  const res = await fetch(
-    `/api/audiobooks/learn-text?bookId=${encodeURIComponent(bookId)}&targetLang=${encodeURIComponent(cleanLang)}`
+  const serverData = await fetchApiJsonIfAvailable<AudiobookLearnTextResponse>(
+    `/api/audiobooks/learn-text?bookId=${encodeURIComponent(bookId)}&targetLang=${encodeURIComponent(cleanLang)}`,
+    { timeoutMs: 5000 }
   );
-  if (!res.ok) {
-    return {
-      available: false,
-      bookId,
-      audioLanguage: 'Unknown',
-      textLanguage: cleanLang,
-      chapters: [],
-      reason: 'Text not available, audio only',
-      cached: false,
-      elapsedMs: 0,
-    };
+  if (serverData) {
+    if (serverData.available && serverData.chapters.length > 0) {
+      writeBrowserJsonCache(cacheKey, serverData);
+    }
+    return serverData;
   }
-  const data = (await res.json()) as AudiobookLearnTextResponse;
-  if (data.available && data.chapters.length > 0) {
-    writeBrowserJsonCache(cacheKey, data);
+
+  const browserLearn = await fetchAudiobookLearnTextInBrowser(bookId, cleanLang);
+  if (browserLearn.available && browserLearn.chapters.length > 0) {
+    writeBrowserJsonCache(cacheKey, browserLearn);
   }
-  return data;
+  return browserLearn;
 }
 
 export async function translateAudiobookWordApi(
@@ -469,36 +495,35 @@ export async function translateAudiobookWordApi(
   const mem = wordTranslationMemoryCache.get(key);
   if (mem) return mem;
 
-  const res = await fetch(
-    `/api/audiobooks/translate-word?word=${encodeURIComponent(cleanWord)}&from=${encodeURIComponent(fromLang)}&to=${encodeURIComponent(toLang)}`
+  const serverData = await fetchApiJsonIfAvailable<AudiobookWordTranslationResponse>(
+    `/api/audiobooks/translate-word?word=${encodeURIComponent(cleanWord)}&from=${encodeURIComponent(fromLang)}&to=${encodeURIComponent(toLang)}`,
+    { timeoutMs: 3500 }
   );
-  if (!res.ok) {
-    return {
-      word: cleanWord,
-      translation: cleanWord,
-      fromLang,
-      toLang,
-      cached: false,
-    };
+  if (serverData) {
+    wordTranslationMemoryCache.set(key, serverData);
+    return serverData;
   }
-  const data = (await res.json()) as AudiobookWordTranslationResponse;
-  wordTranslationMemoryCache.set(key, data);
-  return data;
+
+  const browserRes = await translateAudiobookWordInBrowser(cleanWord, fromLang, toLang);
+  wordTranslationMemoryCache.set(key, browserRes);
+  return browserRes;
 }
 
 export async function fetchBestsellerDetailApi(bookId: string): Promise<BestsellerBook | null> {
   const cacheKey = `bestseller:${bookId}`;
   const cached = readBrowserJsonCache<BestsellerBook>(cacheKey);
   if (cached) return cached;
-  try {
-    const res = await fetch(`/api/audiobooks/bestsellers/${encodeURIComponent(bookId)}`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { bestseller?: BestsellerBook };
-    if (data.bestseller) {
-      writeBrowserJsonCache(cacheKey, data.bestseller);
-    }
-    return data.bestseller ?? null;
-  } catch {
-    return null;
+  const serverData = await fetchApiJsonIfAvailable<{ bestseller?: BestsellerBook }>(
+    `/api/audiobooks/bestsellers/${encodeURIComponent(bookId)}`,
+    { timeoutMs: 3500 }
+  );
+  if (serverData?.bestseller) {
+    writeBrowserJsonCache(cacheKey, serverData.bestseller);
+    return serverData.bestseller;
   }
+  const browserMatch = fetchBestsellerDetailInBrowser(bookId);
+  if (browserMatch) {
+    writeBrowserJsonCache(cacheKey, browserMatch);
+  }
+  return browserMatch;
 }

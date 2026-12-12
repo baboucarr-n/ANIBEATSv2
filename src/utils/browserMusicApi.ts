@@ -19,6 +19,39 @@ import type {
 
 const AUDIUS_DISCOVERY_BASE = 'https://discoveryprovider.audius.co/v1';
 const AUDIUS_APP_NAME = 'ANIBEATS';
+const PIPED_SEARCH_HOSTS = [
+  'https://api.piped.private.coffee',
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.adminforge.de',
+];
+const YT_VID_CACHE_PREFIX = 'anibeats:ytvid:v1:';
+const YT_VID_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const YT_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+function combineAbortAndTimeout(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
 
 let backendApiAvailability: 'unknown' | 'available' | 'unavailable' = 'unknown';
 
@@ -194,8 +227,61 @@ function defaultVibeForRoom(room: BeatsRoomKey): LiveVibeTag {
   }
 }
 
+function isValidYoutubeVideoIdFormat(id?: string | null): id is string {
+  return Boolean(id && YT_VIDEO_ID_RE.test(id.trim()));
+}
+
+const sharedSongsByPairKey = new Map<string, Partial<LiveBeatsSong>>();
+const ytResolvedCache = new Map<
+  string,
+  { exp: number; videoId: string; alts: string[]; durationSec?: number }
+>();
+
+export function indexSongsInSharedCache(songs: Array<Partial<LiveBeatsSong>>): void {
+  for (const s of songs) {
+    if (!s?.title || !s?.artist) continue;
+    const key = normalizePairKey(s.title, s.artist);
+    if (!key || key === '::') continue;
+    const prev = sharedSongsByPairKey.get(key) ?? {};
+    sharedSongsByPairKey.set(key, {
+      ...prev,
+      youtube_id: isValidYoutubeVideoIdFormat(prev.youtube_id)
+        ? prev.youtube_id
+        : isValidYoutubeVideoIdFormat(s.youtube_id)
+          ? s.youtube_id.trim()
+          : prev.youtube_id,
+      youtube_id_alts:
+        prev.youtube_id_alts?.length ? prev.youtube_id_alts : s.youtube_id_alts,
+      audio_url: prev.audio_url || s.audio_url,
+      preview_url:
+        prev.preview_url && prev.preview_url.includes('itunes.apple.com')
+          ? prev.preview_url
+          : s.preview_url && s.preview_url.includes('itunes.apple.com')
+            ? s.preview_url
+            : prev.preview_url || s.preview_url,
+      cover_url:
+        prev.cover_url && !prev.cover_url.includes('i.ytimg.com')
+          ? prev.cover_url
+          : s.cover_url || prev.cover_url,
+      durationSec: prev.durationSec || s.durationSec,
+    });
+  }
+}
+
+export function findSharedCachedSong(
+  title: string,
+  artist: string
+): Partial<LiveBeatsSong> | undefined {
+  const key = normalizePairKey(title, artist);
+  return key ? sharedSongsByPairKey.get(key) : undefined;
+}
+
 function findYoutubeIdFromLocalCatalog(title: string, artist: string): string | undefined {
   const targetKey = normalizePairKey(title, artist);
+  const shared = sharedSongsByPairKey.get(targetKey);
+  if (shared?.youtube_id && isValidYoutubeVideoIdFormat(shared.youtube_id)) {
+    return shared.youtube_id.trim();
+  }
   for (const roomList of Object.values(YOUTUBE_ROOMS_CATALOG)) {
     for (const catItem of roomList) {
       if (catItem.youtubeVideoId && normalizePairKey(catItem.title, catItem.artist) === targetKey) {
@@ -213,25 +299,322 @@ function findYoutubeIdFromLocalCatalog(title: string, artist: string): string | 
   return undefined;
 }
 
+export function getSongPlaybackBadge(
+  song: Pick<LiveBeatsSong, 'title' | 'artist' | 'audio_url' | 'youtube_id' | 'isFreeLibraryPocket'>,
+  failedYtSet?: Set<string>
+): 'FULL' | 'PREVIEW' {
+  if (song.audio_url?.trim() || song.isFreeLibraryPocket) return 'FULL';
+  const yt =
+    (isValidYoutubeVideoIdFormat(song.youtube_id) ? song.youtube_id.trim() : undefined) ||
+    findYoutubeIdFromLocalCatalog(song.title, song.artist);
+  if (yt && isValidYoutubeVideoIdFormat(yt) && !failedYtSet?.has(yt)) {
+    return 'FULL';
+  }
+  return 'PREVIEW';
+}
+
 /* ============================================================================
  * CORS-Safe Public No-Key Browser Sources
  * 1. iTunes Search API (fetch, CORS *)
  * 2. Deezer API (JSONP <script>)
  * 3. Audius Discovery API (fetch, CORS *)
+ * 4. Piped YouTube Music Search (fetch, CORS *)
  * ========================================================================== */
+
+function readYtVidFromStorage(pairKey: string): { videoId: string; alts: string[]; durationSec?: number } | null {
+  const now = Date.now();
+  const mem = ytResolvedCache.get(pairKey);
+  if (mem && mem.exp > now) {
+    return { videoId: mem.videoId, alts: mem.alts, durationSec: mem.durationSec };
+  }
+  if (typeof window === 'undefined') return null;
+  const fullKey = `${YT_VID_CACHE_PREFIX}${pairKey}`;
+  for (const store of [window.sessionStorage, window.localStorage]) {
+    try {
+      const raw = store?.getItem(fullKey);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { exp: number; videoId: string; alts?: string[]; durationSec?: number };
+      if (parsed && parsed.exp > now && isValidYoutubeVideoIdFormat(parsed.videoId)) {
+        const entry = {
+          exp: parsed.exp,
+          videoId: parsed.videoId,
+          alts: Array.isArray(parsed.alts) ? parsed.alts : [],
+          durationSec: parsed.durationSec,
+        };
+        ytResolvedCache.set(pairKey, entry);
+        return { videoId: entry.videoId, alts: entry.alts, durationSec: entry.durationSec };
+      }
+      store.removeItem(fullKey);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return null;
+}
+
+function writeYtVidToStorage(
+  pairKey: string,
+  videoId: string,
+  alts: string[],
+  durationSec?: number
+): void {
+  const entry = {
+    exp: Date.now() + YT_VID_CACHE_TTL_MS,
+    videoId,
+    alts,
+    durationSec,
+  };
+  ytResolvedCache.set(pairKey, entry);
+  if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify(entry);
+  const fullKey = `${YT_VID_CACHE_PREFIX}${pairKey}`;
+  try {
+    window.sessionStorage.setItem(fullKey, serialized);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.setItem(fullKey, serialized);
+  } catch {
+    // ignore
+  }
+}
+
+interface PipedSearchItem {
+  url?: string;
+  type?: string;
+  title?: string;
+  uploaderName?: string;
+  duration?: number;
+  thumbnail?: string;
+}
+
+function extractYoutubeIdFromPipedUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  const match = rawUrl.match(/(?:v=|\/)([a-zA-Z0-9_-]{11})(?:[&?#]|$)/);
+  return match ? match[1] : undefined;
+}
+
+function cleanPipedUploaderArtist(rawUploader?: string): string {
+  return cleanText(rawUploader)
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/VEVO$/i, '')
+    .replace(/\s+Official$/i, '')
+    .trim();
+}
+
+function scorePipedCandidate(
+  item: PipedSearchItem,
+  targetTitle: string,
+  targetArtist: string
+): number {
+  const title = cleanText(item.title).toLowerCase();
+  const uploader = cleanPipedUploaderArtist(item.uploaderName).toLowerCase();
+  const dur = typeof item.duration === 'number' ? item.duration : 0;
+  if (!title || dur > 900 || (dur > 0 && dur < 45)) return -50;
+
+  const normT = targetTitle.toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9\s]/g, ' ').trim();
+  const normA = targetArtist
+    .toLowerCase()
+    .split(/[,&]|feat\.?|ft\.?/i)[0]
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim();
+
+  let score = 0;
+  const titleTokens = normT.split(/\s+/).filter((w) => w.length >= 2);
+  const artistTokens = normA.split(/\s+/).filter((w) => w.length >= 2);
+  const combined = `${title} ${uploader}`;
+
+  if (normT && title.includes(normT)) score += 40;
+  for (const tok of titleTokens) {
+    if (title.includes(tok)) score += 12;
+  }
+  if (normA && (uploader.includes(normA) || title.includes(normA))) {
+    score += 35;
+  } else {
+    for (const tok of artistTokens) {
+      if (combined.includes(tok)) score += 14;
+    }
+  }
+  if (/\b(cover|karaoke|instrumental|slowed|reverb|8d|nightcore|tutorial|reaction)\b/i.test(title) &&
+      !/\b(cover|karaoke|instrumental|slowed|reverb|nightcore)\b/i.test(targetTitle)) {
+    score -= 35;
+  }
+  if (/\b(official audio|audio|music_songs)\b/i.test(title) || String(item.uploaderName || '').endsWith('- Topic')) {
+    score += 8;
+  }
+  return score;
+}
+
+async function fetchPipedSearchRaw(
+  query: string,
+  filter: 'music_songs' | 'videos',
+  signal?: AbortSignal,
+  timeoutMs = 2100
+): Promise<PipedSearchItem[]> {
+  for (const host of PIPED_SEARCH_HOSTS) {
+    if (signal?.aborted) return [];
+    const { signal: reqSignal, cleanup } = combineAbortAndTimeout(timeoutMs, signal);
+    try {
+      const res = await fetch(
+        `${host}/search?q=${encodeURIComponent(query)}&filter=${filter}`,
+        { signal: reqSignal }
+      );
+      if (!res.ok) continue;
+      const json = (await res.json()) as { items?: PipedSearchItem[] };
+      if (Array.isArray(json.items) && json.items.length > 0) {
+        return json.items;
+      }
+    } catch {
+      // try next piped instance
+    } finally {
+      cleanup();
+    }
+  }
+  return [];
+}
+
+export async function searchPipedYoutubeInBrowser(
+  query: string,
+  signal?: AbortSignal,
+  timeoutMs = 1900
+): Promise<LiveBeatsSong[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  const items = await fetchPipedSearchRaw(cleanQ, 'music_songs', signal, timeoutMs);
+  const out: LiveBeatsSong[] = [];
+  items.forEach((item, idx) => {
+    const vid = extractYoutubeIdFromPipedUrl(item.url);
+    const title = cleanText(item.title);
+    const artist = cleanPipedUploaderArtist(item.uploaderName) || cleanQ;
+    if (!vid || !isValidYoutubeVideoIdFormat(vid) || !title) return;
+    const room = classifyRoomFromText(title, artist);
+    out.push({
+      id: `ytmusic-${vid}`,
+      title,
+      artist,
+      cover_url: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+      room,
+      vibe: defaultVibeForRoom(room),
+      youtube_id: vid,
+      sourceProvider: 'ytmusic',
+      rankScore: 95 - idx * 0.6,
+      durationSec: typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 195,
+    });
+  });
+  indexSongsInSharedCache(out);
+  return out;
+}
+
+export async function resolveYoutubeIdInBrowser(
+  title: string,
+  artist: string,
+  signal?: AbortSignal,
+  excludeIds?: string[]
+): Promise<{ videoId: string; alts: string[]; durationSec?: number } | null> {
+  const cleanTitle = cleanText(title);
+  const cleanArtist = cleanText(artist);
+  if (!cleanTitle) return null;
+
+  const excluded = new Set((excludeIds ?? []).map((s) => s.trim()).filter(Boolean));
+  const pairKey = normalizePairKey(cleanTitle, cleanArtist);
+
+  // 1) Local curated catalog / shared session pool
+  const localYt = findYoutubeIdFromLocalCatalog(cleanTitle, cleanArtist);
+  if (localYt && !excluded.has(localYt)) {
+    return { videoId: localYt, alts: [] };
+  }
+
+  // 2) Cached Piped/YT lookup
+  const cached = readYtVidFromStorage(pairKey);
+  if (cached) {
+    const candidates = [cached.videoId, ...cached.alts].filter(
+      (id) => isValidYoutubeVideoIdFormat(id) && !excluded.has(id)
+    );
+    if (candidates.length > 0) {
+      return {
+        videoId: candidates[0],
+        alts: candidates.slice(1),
+        durationSec: cached.durationSec,
+      };
+    }
+  }
+
+  // 3) Backend ytmusicapi if server is running
+  if (!isBackendApiUnavailable()) {
+    const apiData = await fetchApiJsonIfAvailable<{
+      youtube_id?: string;
+      youtube_id_alts?: string[];
+      preview_url?: string;
+    }>(
+      `/api/beats/live/resolve-youtube?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(cleanArtist)}&exclude=${encodeURIComponent(Array.from(excluded).join(','))}`,
+      { signal, timeoutMs: 2800 }
+    );
+    const serverYt = apiData?.youtube_id?.trim();
+    if (serverYt && isValidYoutubeVideoIdFormat(serverYt) && !excluded.has(serverYt)) {
+      const alts = Array.isArray(apiData?.youtube_id_alts)
+        ? apiData.youtube_id_alts.filter((x) => isValidYoutubeVideoIdFormat(x) && !excluded.has(x))
+        : [];
+      writeYtVidToStorage(pairKey, serverYt, alts);
+      indexSongsInSharedCache([{ title: cleanTitle, artist: cleanArtist, youtube_id: serverYt, youtube_id_alts: alts }]);
+      return { videoId: serverYt, alts };
+    }
+  }
+
+  // 4) Direct browser YouTube Music / Piped CORS lookup
+  const searchQuery = `${cleanArtist} ${cleanTitle}`.trim();
+  let items = await fetchPipedSearchRaw(searchQuery, 'music_songs', signal, 2100);
+  if (items.length === 0 && !signal?.aborted) {
+    items = await fetchPipedSearchRaw(`${searchQuery} official audio`, 'videos', signal, 2100);
+  }
+  const scored = items
+    .map((item) => ({
+      item,
+      vid: extractYoutubeIdFromPipedUrl(item.url),
+      score: scorePipedCandidate(item, cleanTitle, cleanArtist),
+    }))
+    .filter(
+      (x): x is { item: PipedSearchItem; vid: string; score: number } =>
+        Boolean(x.vid && isValidYoutubeVideoIdFormat(x.vid) && !excluded.has(x.vid) && x.score >= 12)
+    )
+    .sort((a, b) => b.score - a.score);
+
+  if (scored.length === 0) return null;
+  const primary = scored[0];
+  const alts = scored.slice(1, 4).map((x) => x.vid);
+  const durationSec =
+    typeof primary.item.duration === 'number' && primary.item.duration > 0
+      ? Math.round(primary.item.duration)
+      : undefined;
+
+  writeYtVidToStorage(pairKey, primary.vid, alts, durationSec);
+  indexSongsInSharedCache([
+    {
+      title: cleanTitle,
+      artist: cleanArtist,
+      youtube_id: primary.vid,
+      youtube_id_alts: alts,
+      durationSec,
+    },
+  ]);
+
+  return { videoId: primary.vid, alts, durationSec };
+}
 
 export async function searchItunesInBrowser(
   query: string,
   limit = 20,
-  timeoutMs = 1800
+  timeoutMs = 1800,
+  externalSignal?: AbortSignal
 ): Promise<LiveBeatsSong[]> {
   const cleanQ = query.trim();
   if (!cleanQ) return [];
+  const { signal, cleanup } = combineAbortAndTimeout(timeoutMs, externalSignal);
   try {
     const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
       cleanQ
     )}&media=music&entity=song&limit=${Math.min(50, Math.max(1, limit))}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(url, { signal });
     if (!res.ok) return [];
     const data = (await res.json()) as {
       results?: Array<{
@@ -279,9 +662,12 @@ export async function searchItunesInBrowser(
         releaseDate: item.releaseDate,
       });
     });
+    indexSongsInSharedCache(out);
     return out;
   } catch {
     return [];
+  } finally {
+    cleanup();
   }
 }
 
@@ -511,22 +897,28 @@ function mapAudiusItems(items: AudiusTrackItem[]): LiveBeatsSong[] {
 export async function searchAudiusInBrowser(
   query: string,
   limit = 12,
-  timeoutMs = 1700
+  timeoutMs = 1700,
+  externalSignal?: AbortSignal
 ): Promise<LiveBeatsSong[]> {
   const cleanQ = query.trim();
   if (!cleanQ) return [];
+  const { signal, cleanup } = combineAbortAndTimeout(timeoutMs, externalSignal);
   try {
     const res = await fetch(
       `${AUDIUS_DISCOVERY_BASE}/tracks/search?query=${encodeURIComponent(
         cleanQ
       )}&limit=${Math.min(24, limit)}&app_name=${AUDIUS_APP_NAME}`,
-      { signal: AbortSignal.timeout(timeoutMs) }
+      { signal }
     );
     if (!res.ok) return [];
     const json = (await res.json()) as { data?: AudiusTrackItem[] };
-    return Array.isArray(json.data) ? mapAudiusItems(json.data) : [];
+    const out = Array.isArray(json.data) ? mapAudiusItems(json.data) : [];
+    indexSongsInSharedCache(out);
+    return out;
   } catch {
     return [];
+  } finally {
+    cleanup();
   }
 }
 
@@ -562,9 +954,16 @@ function mergeAndDeduplicateSongs(...lists: LiveBeatsSong[][]): LiveBeatsSong[] 
     for (const song of list) {
       if (!song?.title || !song?.artist) continue;
       const key = normalizePairKey(song.title, song.artist);
+      const shared = sharedSongsByPairKey.get(key);
       const existing = map.get(key);
       if (!existing) {
-        map.set(key, { ...song });
+        map.set(key, {
+          ...song,
+          youtube_id: song.youtube_id || shared?.youtube_id,
+          youtube_id_alts: song.youtube_id_alts?.length ? song.youtube_id_alts : shared?.youtube_id_alts,
+          audio_url: song.audio_url || shared?.audio_url,
+          preview_url: song.preview_url || shared?.preview_url,
+        });
       } else {
         // Merge best cover, preview_url (prefer stable iTunes preview over expiring Deezer), audio_url, youtube_id
         const betterPreview =
@@ -572,7 +971,7 @@ function mergeAndDeduplicateSongs(...lists: LiveBeatsSong[][]): LiveBeatsSong[] 
             ? existing.preview_url
             : song.preview_url && song.preview_url.includes('itunes.apple.com')
               ? song.preview_url
-              : existing.preview_url || song.preview_url;
+              : existing.preview_url || song.preview_url || shared?.preview_url;
         const betterCover =
           existing.cover_url && !existing.cover_url.includes('i.ytimg.com')
             ? existing.cover_url
@@ -581,15 +980,23 @@ function mergeAndDeduplicateSongs(...lists: LiveBeatsSong[][]): LiveBeatsSong[] 
           ...existing,
           cover_url: betterCover,
           preview_url: betterPreview,
-          audio_url: existing.audio_url || song.audio_url,
-          youtube_id: existing.youtube_id || song.youtube_id,
+          audio_url: existing.audio_url || song.audio_url || shared?.audio_url,
+          youtube_id: existing.youtube_id || song.youtube_id || shared?.youtube_id,
+          youtube_id_alts:
+            existing.youtube_id_alts?.length
+              ? existing.youtube_id_alts
+              : song.youtube_id_alts?.length
+                ? song.youtube_id_alts
+                : shared?.youtube_id_alts,
           isFreeLibraryPocket: Boolean(existing.isFreeLibraryPocket || song.isFreeLibraryPocket),
           rankScore: Math.max(existing.rankScore || 0, song.rankScore || 0),
         });
       }
     }
   }
-  return Array.from(map.values());
+  const merged = Array.from(map.values());
+  indexSongsInSharedCache(merged);
+  return merged;
 }
 
 function getLocalFallbackSongsForRoom(room: BeatsRoomKey, limit = 30): LiveBeatsSong[] {
@@ -692,7 +1099,8 @@ export function getLocalTrendingFallbackSongs(limit = 40): LiveBeatsSong[] {
 export async function searchMusicInBrowser(
   query: string,
   page = 1,
-  limit = 20
+  limit = 20,
+  signal?: AbortSignal
 ): Promise<LiveSearchResponse> {
   const startMs = Date.now();
   const cleanQ = query.trim();
@@ -712,18 +1120,20 @@ export async function searchMusicInBrowser(
     };
   }
 
-  const [itunesRes, deezerRes, audiusRes] = await Promise.allSettled([
-    searchItunesInBrowser(cleanQ, 25, 1750),
-    searchDeezerInBrowser(cleanQ, 25, 1750),
-    searchAudiusInBrowser(cleanQ, 10, 1600),
+  const [itunesRes, deezerRes, audiusRes, ytMusicRes] = await Promise.allSettled([
+    searchItunesInBrowser(cleanQ, 25, 1850, signal),
+    searchDeezerInBrowser(cleanQ, 25, 1850),
+    searchAudiusInBrowser(cleanQ, 10, 1700, signal),
+    searchPipedYoutubeInBrowser(cleanQ, signal, 1950),
   ]);
 
   const itunes = itunesRes.status === 'fulfilled' ? itunesRes.value : [];
   const deezer = deezerRes.status === 'fulfilled' ? deezerRes.value : [];
   const audius = audiusRes.status === 'fulfilled' ? audiusRes.value : [];
+  const ytMusic = ytMusicRes.status === 'fulfilled' ? ytMusicRes.value : [];
   const localVaultMatches = searchLocalVaultSongs(cleanQ, 15);
 
-  const merged = mergeAndDeduplicateSongs(itunes, deezer, localVaultMatches, audius);
+  const merged = mergeAndDeduplicateSongs(itunes, deezer, localVaultMatches, audius, ytMusic);
   const qLower = cleanQ.toLowerCase();
   merged.sort((a, b) => {
     const aExact =
@@ -738,7 +1148,7 @@ export async function searchMusicInBrowser(
       b.artist.toLowerCase().startsWith(qLower) || b.title.toLowerCase().startsWith(qLower)
         ? 12
         : 0;
-    return (b.rankScore + bExact + bStarts) - (a.rankScore + aExact + aStarts);
+    return b.rankScore + bExact + bStarts - (a.rankScore + aExact + aStarts);
   });
 
   const safePage = Math.max(1, page);
@@ -748,6 +1158,7 @@ export async function searchMusicInBrowser(
   const totalPages = Math.max(1, Math.ceil(merged.length / safeLimit));
 
   const sourcesUsed: string[] = [];
+  if (ytMusic.length > 0) sourcesUsed.push('YouTube Music');
   if (itunes.length > 0) sourcesUsed.push('iTunes');
   if (deezer.length > 0) sourcesUsed.push('Deezer');
   if (audius.length > 0) sourcesUsed.push('Audius');
@@ -762,7 +1173,7 @@ export async function searchMusicInBrowser(
     total: merged.length,
     totalPages,
     hasMore: safePage < totalPages,
-    fromLiveYtMusic: false,
+    fromLiveYtMusic: ytMusic.length > 0,
     sourcesUsed,
     elapsedMs: Date.now() - startMs,
   };
@@ -1002,7 +1413,10 @@ export async function getFreeLibraryTracksInBrowser(opts: {
 
 /* ============================================================================
  * Browser Audio Resolution (used when /api/play is unavailable on Vercel)
- * Priority: Direct audioUrl -> Audius Full Stream -> iTunes/Deezer Preview
+ * Strict Priority Order:
+ *   a) Direct full-length free stream (Audius / Jamendo stream_url) -> FULL
+ *   b) YouTube Music full version via ytmusic/Piped videoId -> FULL
+ *   c) iTunes / Deezer 30s preview fallback -> PREVIEW - 30S
  * ========================================================================== */
 
 function isExpiringDeezerPreview(url: string): boolean {
@@ -1018,11 +1432,15 @@ export async function resolvePlayInBrowser(params: {
   previewUrl?: string;
   quality: AudioQualityMode;
   excludeSources?: CachedUnifiedSourceKey[];
+  excludeYoutubeIds?: string[];
+  skipNetworkYtResolve?: boolean;
+  signal?: AbortSignal;
 }): Promise<CachedUnifiedPlayResponse | null> {
   const excluded = new Set(params.excludeSources ?? []);
+  const excludedYtSet = new Set((params.excludeYoutubeIds ?? []).map((id) => id.trim()));
   const bitrateKbps = params.quality === 'data-saver' ? 96 : 128;
 
-  // 1) Direct Audio URL (Audius / Free Library / direct MP3)
+  // a1) Direct full Audio URL (Audius / Jamendo / Free Library / direct MP3)
   const directAudio = params.audioUrl?.trim();
   if (
     directAudio &&
@@ -1038,7 +1456,7 @@ export async function resolvePlayInBrowser(params: {
       bitrateKbps,
       qualityTier: params.quality === 'high' ? 'high' : 'light',
       source: isJamendo ? 'jamendo' : 'audius',
-      sourceLabel: isJamendo ? 'Jamendo Full Stream' : 'Audius Full Stream',
+      sourceLabel: isJamendo ? 'Jamendo Full · FULL' : 'Audius Full · FULL',
       isPreview: false,
       title: params.title,
       artist: params.artist,
@@ -1046,9 +1464,14 @@ export async function resolvePlayInBrowser(params: {
     };
   }
 
-  // 2) Try matching full free Audius track by artist + title
+  // a2) Exact full-length free track match on Audius
   if (!excluded.has('audius') && params.title && params.artist) {
-    const audiusHits = await searchAudiusInBrowser(`${params.artist} ${params.title}`, 5, 1300);
+    const audiusHits = await searchAudiusInBrowser(
+      `${params.artist} ${params.title}`,
+      5,
+      1300,
+      params.signal
+    );
     const targetTitle = params.title.toLowerCase().replace(/[^a-z0-9]/g, '');
     const targetArtist = params.artist.toLowerCase().split(/[,&]|feat/i)[0].replace(/[^a-z0-9]/g, '');
     const exact = audiusHits.find((s) => {
@@ -1069,7 +1492,7 @@ export async function resolvePlayInBrowser(params: {
         bitrateKbps,
         qualityTier: params.quality === 'high' ? 'high' : 'light',
         source: 'audius',
-        sourceLabel: 'Audius Full Stream',
+        sourceLabel: 'Audius Full · FULL',
         isPreview: false,
         title: params.title,
         artist: params.artist,
@@ -1080,7 +1503,53 @@ export async function resolvePlayInBrowser(params: {
     }
   }
 
-  // 3) Preview stream (durable iTunes preview URL -> live iTunes lookup -> live Deezer JSONP lookup)
+  // b) YouTube Music full version (via attached ID, shared cache/catalog, or live Piped search)
+  if (!excluded.has('youtube-audio') && params.title) {
+    const suppliedYt = params.youtubeId?.trim();
+    const localYt = findYoutubeIdFromLocalCatalog(params.title, params.artist);
+    let pickedYt =
+      (isValidYoutubeVideoIdFormat(suppliedYt) && !excludedYtSet.has(suppliedYt)
+        ? suppliedYt
+        : undefined) ||
+      (isValidYoutubeVideoIdFormat(localYt) && !excludedYtSet.has(localYt)
+        ? localYt
+        : undefined);
+    let alts: string[] = [];
+    let durationSec: number | undefined;
+
+    if (!pickedYt && !params.skipNetworkYtResolve) {
+      const resolvedYt = await resolveYoutubeIdInBrowser(
+        params.title,
+        params.artist,
+        params.signal,
+        params.excludeYoutubeIds
+      );
+      if (resolvedYt?.videoId) {
+        pickedYt = resolvedYt.videoId;
+        alts = resolvedYt.alts;
+        durationSec = resolvedYt.durationSec;
+      }
+    }
+
+    if (pickedYt && isValidYoutubeVideoIdFormat(pickedYt)) {
+      return {
+        url: `yt://${pickedYt}`,
+        lightUrl: `yt://${pickedYt}`,
+        bitrateKbps: 128,
+        qualityTier: 'high',
+        source: 'youtube-audio',
+        sourceLabel: 'YouTube Music · FULL',
+        isPreview: false,
+        title: params.title,
+        artist: params.artist,
+        videoId: pickedYt,
+        youtubeAlts: alts,
+        durationSec,
+      };
+    }
+  }
+
+  // c) 30s preview fallback (ONLY if Audius/Jamendo AND YouTube Music fail)
   if (!excluded.has('preview')) {
     const directPreview = params.previewUrl?.trim();
     if (directPreview && directPreview.startsWith('http') && !isExpiringDeezerPreview(directPreview)) {
@@ -1091,7 +1560,7 @@ export async function resolvePlayInBrowser(params: {
         bitrateKbps,
         qualityTier: 'light',
         source: 'preview',
-        sourceLabel: 'Preview Stream (30s)',
+        sourceLabel: 'PREVIEW - 30S',
         isPreview: true,
         title: params.title,
         artist: params.artist,
@@ -1103,7 +1572,7 @@ export async function resolvePlayInBrowser(params: {
     const lookupQ = `${params.artist} ${params.title}`.trim();
     if (lookupQ) {
       const [itRes, dzRes] = await Promise.allSettled([
-        searchItunesInBrowser(lookupQ, 5, 1500),
+        searchItunesInBrowser(lookupQ, 5, 1500, params.signal),
         searchDeezerInBrowser(lookupQ, 5, 1500),
       ]);
       const itHits = itRes.status === 'fulfilled' ? itRes.value : [];
@@ -1118,7 +1587,7 @@ export async function resolvePlayInBrowser(params: {
           bitrateKbps,
           qualityTier: 'light',
           source: 'preview',
-          sourceLabel: 'Preview Stream (30s)',
+          sourceLabel: 'PREVIEW - 30S',
           isPreview: true,
           title: params.title,
           artist: params.artist,
