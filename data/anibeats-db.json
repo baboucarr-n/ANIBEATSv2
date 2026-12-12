@@ -1004,5 +1004,349 @@
         "updatedAt": "2026-11-23T16:18:44.768Z"
       }
     }
+  },
+  "freeLibraryPops": {
+    "events": [],
+    "trackStats": {}
+  },
+  "onTheRadarUploads": {
+    "uploads": [],
+    "popEvents": []
+  },
+  "beatsRewards": {
+    "profiles": {
+      "baboucarr": {
+        "username": "Baboucarr",
+        "normalizedUsername": "baboucarr",
+        "points": 44,
+        "listensCount": 28,
+        "videosCount": 14,
+        "popsCount": 1,
+        "approvedUploadsCount": 0,
+        "certificateIssuedAt": null,
+        "certificateSerial": null,
+        "createdAt": "2026-11-29T11:30:20.675Z",
+        "updatedAt": "2026-12-11T19:45:46.915Z"
+      },
+      "audituser": {
+        "username": "AuditUser",
+        "normalizedUsername": "audituser",
+        "points": 2,
+        "listensCount": 0,
+        "videosCount": 0,
+        "popsCount": 1,
+        "approvedUploadsCount": 0,
+        "certificateIssuedAt": null,
+        "certificateSerial": null,
+        "createdAt": "2026-12-11T20:18:09.831Z",
+        "updatedAt": "2026-12-11T20:18:09.831Z"
+      }
+    },
+    "dailyLeaderboard": {
+      "dateKey": "2026-12-11",
+      "updatedAt": "2026-12-11T19:45:46.915Z",
+      "previousRanks": {
+        "baboucarr": 1
+      },
+      "entries": [
+        {
+          "position": 1,
+          "username": "Baboucarr",
+          "points": 44,
+          "uploadsCount": 0,
+          "listensCount": 28,
+          "videosCount": 14,
+          "popsCount": 1,
+          "rankTier": "newcomer",
+          "rankTitle": "Newcomer",
+          "rankBadge": "Fresh face",
+          "isGoldName": false,
+          "popsShowHigher": false,
+          "hasCertificate": false,
+          "dailyDelta": 0,
+          "isNewToday": false,
+          "updatedAt": "2026-12-11T19:45:46.915Z"
+        }
+      ]
+    },
+    "recentActivityTimestamps": {
+      "baboucarr:listen:african-fresh:anibeats": 1797018346915
+    }
+  },
+  "beatsRoomPops": {
+    "events": [
+      {
+        "id": "room-pop-1796303202493-1up1",
+        "trackKey": "verify-test-track-2026",
+        "roomKey": "african-music",
+        "roomTitle": "African Music",
+        "title": "Verify Test Anthem",
+        "artist": "Verify Artist",
+        "youtubeVideoId": "dQw4w9WgXcQ",
+        "coverImage": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        "username": "Baboucarr",
+        "poppedAt": "2026-12-03T13:06:42.493Z"
+      }
+    ],
+    "countsByKey": {
+      "verify-test-track-2026": 1
+    }
+  },
+  "beatsArtistSuggestions": [],
+  "podcastSyncByUser": {
+    "testverifierpodcast_179690681429": {
+      "username": "TestVerifierPodcast_179690681429",
+      "followedPodcasts": [
+        {
+          "id": "it-1200361736",
+          "collectionId": 1200361736,
+          "title": "The Daily",
+          "author": "The New York Times",
+          "artworkUrl": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/ab/64/66/ab6466a9-9a7d-e20e-7a3d-bc5be37d29ce/mza_15084852813176276273.jpg/600x600bb.jpg",
+          "feedUrl": "https://feeds.simplecast.com/Sl5CSM3S",
+          "description": "",
+          "category": "Daily News",
+          "categoryKey": "news",
+          "totalEpisodes": 2807,
+          "source": "itunes",
+          "websiteUrl": "https://podcasts.apple.com/us/podcast/the-daily/id1200361736?uo=4",
+          "latestEpisodeDate": "2026-12-10T10:50:00Z"
+        }
+      ],
+      "continueListening": [
+        {
+          "episode": {
+            "id": "ep-6f1d94a9d691ce",
+            "podcastId": "it-1200361736",
+            "podcastTitle": "The Daily",
+            "podcastAuthor": "The New York Times",
+            "podcastArtworkUrl": "https://image.simplecastcdn.com/images/7f2f4c05-9c2f-4deb-82b7-b538062bc22d/73549bf1-94b3-40ff-8aeb-b4054848ec1b/3000x3000/the-daily-album-art-original.jpg?aid=rss_feed",
+            "feedUrl": "https://feeds.simplecast.com/Sl5CSM3S",
+            "title": "From Schumer to A.O.C.: The Democrats’ Generational Shift",
+            "description": "Over the past few days, Senator Chuck Schumer of New York announced that he would not seek re-election in 2028, and Representative Alexandria Ocasio-Cortez announced plans to run for the Senate, forgoing a presidential bid. The New York Times reporters Shane…",
+            "pubDate": "2026-12-10T10:50:31.000Z",
+            "durationSec": 1958,
+            "audioUrl": "https://dts.podtrac.com/redirect.mp3/pdst.fm/e/pfx.vpixl.com/6qj4J/pscrb.fm/rss/p/tracking.swap.fm/track/4jdbJYYRKqK96EGqOzQb/nyt.simplecastaudio.com/03d8b493-87fc-4bd1-931f-8a8e9b945d8a/episodes/e26130b2-3bbf-483e-823a-b525add62126/audio/128/default.mp3?aid=rss_feed&awCollectionId=03d8b493-87fc-4bd1-931f-8a8e9b945d8a&awEpisodeId=e26130b2-3bbf-483e-823a-b525add62126&feed=Sl5CSM3S",
+            "artworkUrl": "https://image.simplecastcdn.com/images/34e5431c-f7f7-4edd-9b5d-0277e197a71b/4e336593-ab80-45b5-adb3-7b418c317d42/3000x3000/10thedaily_applespotify_8.jpg?aid=rss_feed",
+            "downloadAllowed": true,
+            "link": "https://www.nytimes.com/the-daily"
+          },
+          "positionSec": 125,
+          "durationSec": 1958,
+          "updatedAt": "2026-12-10T12:46:54.322Z"
+        }
+      ],
+      "updatedAt": "2026-12-10T12:46:54.322Z"
+    }
+  },
+  "podcastClips": {
+    "clip-mxhjx7jt-7wak2": {
+      "id": "clip-mxhjx7jt-7wak2",
+      "episodeId": "ep-6f1d94a9d691ce",
+      "podcastId": "it-1200361736",
+      "podcastTitle": "The Daily",
+      "podcastAuthor": "The New York Times",
+      "episodeTitle": "From Schumer to A.O.C.: The Democrats’ Generational Shift",
+      "artworkUrl": "https://image.simplecastcdn.com/images/34e5431c-f7f7-4edd-9b5d-0277e197a71b/4e336593-ab80-45b5-adb3-7b418c317d42/3000x3000/10thedaily_applespotify_8.jpg?aid=rss_feed",
+      "audioUrl": "https://dts.podtrac.com/redirect.mp3/pdst.fm/e/pfx.vpixl.com/6qj4J/pscrb.fm/rss/p/tracking.swap.fm/track/4jdbJYYRKqK96EGqOzQb/nyt.simplecastaudio.com/03d8b493-87fc-4bd1-931f-8a8e9b945d8a/episodes/e26130b2-3bbf-483e-823a-b525add62126/audio/128/default.mp3?aid=rss_feed&awCollectionId=03d8b493-87fc-4bd1-931f-8a8e9b945d8a&awEpisodeId=e26130b2-3bbf-483e-823a-b525add62126&feed=Sl5CSM3S",
+      "feedUrl": "https://feeds.simplecast.com/Sl5CSM3S",
+      "startSec": 60,
+      "endSec": 90,
+      "createdBy": "TestVerifierPodcast_179690681429",
+      "createdAt": "2026-12-10T12:46:54.329Z"
+    }
+  },
+  "vibeProfilesByUser": {
+    "test_vibe_user": {
+      "username": "test_vibe_user",
+      "activeName": "My Night Drive",
+      "activeSliders": {
+        "energy": 55,
+        "chill": 75,
+        "hype": 35,
+        "focus": 45,
+        "mood": 40
+      },
+      "activeBackground": "night-city",
+      "savedVibes": [
+        {
+          "id": "v1",
+          "name": "My Night Drive",
+          "sliders": {
+            "energy": 55,
+            "chill": 75,
+            "hype": 35,
+            "focus": 45,
+            "mood": 40
+          },
+          "background": "night-city",
+          "coverUrls": [
+            "https://usercontent.jamendo.com/?type=album&id=214109&width=300&trackid=1305161",
+            "https://i.ytimg.com/vi/mLW35YMzELE/mqdefault.jpg",
+            "https://i.ytimg.com/vi/EVwh5pJj5KY/hqdefault.jpg",
+            "https://i.ytimg.com/vi/Fb3j_yuFh1s/hqdefault.jpg"
+          ],
+          "createdAt": "2026-12-11T19:02:59.482Z",
+          "updatedAt": "2026-12-11T19:02:59.482Z"
+        }
+      ],
+      "rules": {
+        "nightAutoSwitchEnabled": true,
+        "nightStartHour": 21,
+        "nightVibeName": "My Night Drive",
+        "studyModeAutoSwitchEnabled": true
+      },
+      "learnedWeights": {
+        "fast-energy": 1,
+        "hype-rap": 1.14,
+        "chill-lofi-soul": 1,
+        "focus-instrumental": 1,
+        "sad-soul": 0.86,
+        "happy-afro-pop": 1
+      },
+      "skipCount": 1,
+      "boostCount": 1,
+      "updatedAt": "2026-12-11T19:02:59.482Z"
+    }
+  },
+  "sharedVibes": {
+    "-966mqY": {
+      "code": "-966mqY",
+      "name": "My Gym Hype",
+      "sliders": {
+        "energy": 92,
+        "chill": 12,
+        "hype": 95,
+        "focus": 20,
+        "mood": 76
+      },
+      "background": "neon",
+      "coverUrls": [
+        "https://usercontent.jamendo.com/?type=album&id=214109&width=300&trackid=1305161",
+        "https://i.ytimg.com/vi/mLW35YMzELE/mqdefault.jpg",
+        "https://i.ytimg.com/vi/EVwh5pJj5KY/hqdefault.jpg",
+        "https://i.ytimg.com/vi/Fb3j_yuFh1s/hqdefault.jpg"
+      ],
+      "createdBy": "Baboucarr",
+      "createdAt": "2026-12-11T19:02:59.489Z"
+    }
+  },
+  "audiobookSyncByUser": {
+    "verify_ab_1797017823195": {
+      "username": "verify_ab_1797017823195",
+      "progressByBookId": {
+        "253": {
+          "bookId": "253",
+          "title": "Pride and Prejudice",
+          "author": "Jane Austen",
+          "coverUrl": "",
+          "chapterIndex": 0,
+          "chapterId": "124135",
+          "chapterTitle": "Chapters 1-3",
+          "positionSec": 125,
+          "chapterDurationSec": 600,
+          "totalBookPositionSec": 125,
+          "totalBookDurationSec": 3600,
+          "progressPct": 3,
+          "speed": 1.5,
+          "updatedAt": "2026-12-11T19:37:03.195Z",
+          "completed": false
+        }
+      },
+      "speedByBookId": {
+        "253": 1.5
+      },
+      "bookmarksByBookId": {
+        "253": [
+          {
+            "id": "auto-pause253",
+            "bookId": "253",
+            "chapterIndex": 0,
+            "chapterTitle": "Chapters 1-3",
+            "positionSec": 125,
+            "totalBookPositionSec": 125,
+            "note": "Auto-saved on pause",
+            "isAutoPause": true,
+            "createdAt": "2026-12-11T19:37:03.196Z"
+          }
+        ]
+      },
+      "updatedAt": "2026-12-11T19:37:03.212Z"
+    },
+    "baboucarr": {
+      "username": "Baboucarr",
+      "preferredLanguage": "English",
+      "progressByBookId": {
+        "53": {
+          "bookId": "53",
+          "title": "Bleak House",
+          "author": "Charles Dickens",
+          "coverUrl": "https://archive.org/services/img/bleak_house_cl_librivox",
+          "chapterIndex": 1,
+          "chapterId": "2",
+          "chapterTitle": "In Fashion",
+          "positionSec": 8,
+          "chapterDurationSec": 1429,
+          "totalBookPositionSec": 1590,
+          "totalBookDurationSec": 156619,
+          "progressPct": 1,
+          "speed": 1,
+          "updatedAt": "2026-12-11T19:45:46.809Z",
+          "completed": false
+        }
+      },
+      "speedByBookId": {
+        "53": 1
+      },
+      "bookmarksByBookId": {
+        "53": [
+          {
+            "id": "auto-pause53",
+            "bookId": "53",
+            "chapterIndex": 1,
+            "chapterTitle": "In Fashion",
+            "positionSec": 8,
+            "totalBookPositionSec": 1590,
+            "note": "Auto-saved on pause",
+            "isAutoPause": true,
+            "createdAt": "2026-12-11T19:45:46.809Z"
+          }
+        ]
+      },
+      "wantToReadById": {
+        "bs-atomic-habits": {
+          "bookId": "bs-atomic-habits",
+          "title": "Atomic Habits",
+          "author": "James Clear",
+          "coverUrl": "",
+          "category": "Habits",
+          "year": 2018,
+          "isPublicDomainEdition": false,
+          "savedAt": "2026-12-12T13:50:16.399Z"
+        }
+      },
+      "summaryProgressById": {
+        "bs-atomic-habits": {
+          "bookId": "bs-atomic-habits",
+          "completedIdeaIndices": [
+            1,
+            2
+          ],
+          "totalIdeas": 5,
+          "progressPct": 40,
+          "lastIdeaIndex": 1,
+          "updatedAt": "2026-12-12T13:50:16.399Z"
+        }
+      },
+      "updatedAt": "2026-12-12T13:50:16.399Z"
+    },
+    "gambia_test_user": {
+      "username": "gambia_test_user",
+      "preferredLanguage": "French",
+      "progressByBookId": {},
+      "speedByBookId": {},
+      "bookmarksByBookId": {},
+      "updatedAt": "2026-12-11T19:56:37.023Z"
+    }
   }
 }

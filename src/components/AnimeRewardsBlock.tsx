@@ -92,33 +92,34 @@ export function AnimeRewardsBlock({
   );
 
   return (
-    <div id="anime-rewards" className="mt-20 pt-14 border-t border-[#DDE2EA]">
-      {/* Section Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
-        <div>
-          <p className="font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#6B7280]">
-            XP · Discord Role Colors · Daily Streaks · Badges
+    <div id="anime-rewards">
+          {/* Playful Section Header */}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
+            <div className="inline-block rounded-2xl bg-white border-2 border-[#121417]/15 px-4 py-2.5 shadow-[0_4px_0_rgba(18,20,23,0.07)]">
+          <p className="inline-flex items-center gap-1.5 font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#4B5563]">
+            <Trophy className="w-3.5 h-3.5 text-[#EA843D]" />
+            <span>XP · Discord Role Colors · Daily Streaks · Badges</span>
           </p>
-          <h3 className="mt-1 inline-block text-2xl sm:text-3xl font-bold tracking-tight text-[#121417] border-b border-[#A8E84A] pb-1">
-            Anime Rewards
+          <h3 className="mt-1 block text-2xl sm:text-3xl font-extrabold tracking-tight text-[#121417]">
+            <span className="border-b-[3px] border-[#A8E84A] pb-0.5">Anime Rewards</span>
           </h3>
         </div>
 
-        {/* XP Rules Summary */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-data font-semibold text-[#121417]">
-          <span className="px-2.5 py-1 rounded-full bg-white/85 border border-[#D5DBE4]">
+        {/* Playful White XP Rules Summary Pills */}
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-data font-bold text-[#121417]">
+          <span className="px-3 py-1 rounded-full bg-white border-2 border-[#A8E84A] shadow-[0_2px_0_rgba(18,20,23,0.06)]">
             Chat +{REWARD_XP_VALUES.chat}
           </span>
-          <span className="px-2.5 py-1 rounded-full bg-white/85 border border-[#D5DBE4]">
+          <span className="px-3 py-1 rounded-full bg-white border-2 border-[#38BDF8] shadow-[0_2px_0_rgba(18,20,23,0.06)]">
             Comment +{REWARD_XP_VALUES.comment}
           </span>
-          <span className="px-2.5 py-1 rounded-full bg-white/85 border border-[#D5DBE4]">
+          <span className="px-3 py-1 rounded-full bg-white border-2 border-[#FF6B9D] shadow-[0_2px_0_rgba(18,20,23,0.06)]">
             Suggest +{REWARD_XP_VALUES.suggest}
           </span>
-          <span className="px-2.5 py-1 rounded-full bg-white/85 border border-[#D5DBE4]">
+          <span className="px-3 py-1 rounded-full bg-white border-2 border-[#EA843D] shadow-[0_2px_0_rgba(18,20,23,0.06)]">
             Vote +{REWARD_XP_VALUES.vote}
           </span>
-          <span className="px-2.5 py-1 rounded-full bg-[#121417] text-white border border-[#A8E84A]">
+          <span className="px-3 py-1 rounded-full bg-[#121417] text-white border-2 border-[#A8E84A] shadow-[0_2px_0_rgba(18,20,23,0.12)]">
             2-Day Streak +{REWARD_XP_VALUES.streakBonus}
           </span>
         </div>
@@ -126,8 +127,8 @@ export function AnimeRewardsBlock({
 
       {/* Main Split: Left Profile/Levels/Badges, Right Top 10 Weekly Leaderboard */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT COLUMN: YOUR REWARD PROFILE */}
-        <div className="lg:col-span-5 rounded-[16px] bg-white/88 backdrop-blur-sm border border-[#DDE2EA] p-5 sm:p-6 space-y-5">
+        {/* LEFT COLUMN: YOUR REWARD PROFILE (Crisp White Card) */}
+        <div className="lg:col-span-5 rounded-[20px] bg-white border-2 border-[#121417]/15 p-5 sm:p-6 space-y-5 shadow-[0_5px_0_rgba(18,20,23,0.07)]">
           {/* Identity & Discord Role Color */}
           <div className="flex flex-col gap-3 pb-4 border-b border-[#E5E9F0]">
             <div className="flex items-start justify-between gap-3">
@@ -309,16 +310,16 @@ export function AnimeRewardsBlock({
           </div>
         </div>
 
-        {/* RIGHT COLUMN: TOP 10 USERS BY XP THIS WEEK */}
-        <div className="lg:col-span-7 rounded-[16px] bg-white/88 backdrop-blur-sm border border-[#DDE2EA] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E5E9F0] bg-[#F6F7F9]/80 flex items-center justify-between gap-3">
+        {/* RIGHT COLUMN: TOP 10 USERS BY XP THIS WEEK (Crisp White Card) */}
+        <div className="lg:col-span-7 rounded-[20px] bg-white border-2 border-[#121417]/15 overflow-hidden shadow-[0_5px_0_rgba(18,20,23,0.07)]">
+          <div className="px-5 py-3.5 border-b-2 border-[#E5E9F0] bg-[#FFFDF7] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Trophy className="w-4 h-4 text-[#121417]" />
-              <h4 className="text-sm font-bold text-[#121417]">
+              <Trophy className="w-4 h-4 text-[#EA843D]" />
+              <h4 className="text-sm font-extrabold text-[#121417]">
                 Weekly XP Leaderboard
               </h4>
             </div>
-            <span className="font-data text-[11px] font-semibold text-[#6B7280]">
+            <span className="font-data text-[11px] font-bold text-[#4B5563]">
               Top 10 users by XP this week
             </span>
           </div>

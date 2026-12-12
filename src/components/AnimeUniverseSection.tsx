@@ -25,6 +25,8 @@ import { AnimeRewardsBlock } from './AnimeRewardsBlock';
 import { AnimeCommentsModal, type CommentTargetAnime } from './AnimeCommentsModal';
 import { DailyQuestsBlock } from './DailyQuestsBlock';
 import { getLocalDayKey, getMaxCommunityVoteCount } from '../utils/rewardSystem';
+import { AnimeEdgeStickers } from './AnimeEdgeStickers';
+import { AnimeStickerBall3D } from './three/AnimeStickerBall3D';
 
 type SubNavKey =
   | 'overview'
@@ -453,8 +455,13 @@ export function AnimeUniverseSection({
       ref={sectionRef}
       id="anime-universe"
       aria-labelledby="anime-universe-heading"
-      className="relative overflow-hidden bg-[#F6F7F9] text-[#121417] border-t border-[#A8E84A] scroll-mt-0"
+      className="relative overflow-clip bg-[#F6F7F9] text-[#121417] border-t border-[#A8E84A] scroll-mt-0"
     >
+      <AnimeEdgeStickers
+        sheetUrl="/assets/aistudio/image_a82a5f6a.png"
+        paused={motionPaused}
+      />
+
       {/* =====================================================================
           HERO ZONE — Cool titanium canvas, flat frosted title surface, zero gradients
          ===================================================================== */}
@@ -474,7 +481,7 @@ export function AnimeUniverseSection({
 
         {/* Minimal Top Header Row */}
         <div className="relative z-20 max-w-[1360px] w-full mx-auto px-5 sm:px-8 lg:px-12 pt-8 flex items-center justify-between gap-4">
-          <span className="inline-block px-3 py-1 -ml-3 rounded-full bg-[#F6F7F9]/85 backdrop-blur-md text-xs font-bold tracking-[0.16em] uppercase text-[#121417]">
+          <span className="inline-block px-3 py-1 -ml-3 rounded-full bg-white/88 text-xs font-bold tracking-[0.16em] uppercase text-[#121417]">
             ANIBEATS · Anime World
           </span>
 
@@ -518,9 +525,9 @@ export function AnimeUniverseSection({
           </div>
         </div>
 
-        {/* Center-Left Editorial Statement — flat frosted surface, 100% readable, zero gradient */}
+        {/* Center-Left Editorial Statement — soft white scrim behind text only, 100% readable */}
         <div className="relative z-20 max-w-[1360px] w-full mx-auto px-5 sm:px-8 lg:px-12 my-auto py-14 sm:py-20">
-          <div className="max-w-lg -mx-5 -my-3 px-5 py-4 rounded-2xl bg-[#F6F7F9]/88 backdrop-blur-md">
+          <div className="max-w-lg -mx-5 -my-3 px-5 py-4 rounded-2xl bg-white/88">
             <h2
               id="anime-universe-heading"
               className="text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#121417]"
@@ -539,7 +546,7 @@ export function AnimeUniverseSection({
           <div className="border-b border-[#DDE2EA] flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
             <nav
               aria-label="Anime Universe sections"
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar rounded-full bg-white/85 px-2 py-1"
             >
               {SUB_NAV_ITEMS.map((navItem) => {
                 const active = subNav === navItem.key;
@@ -579,7 +586,7 @@ export function AnimeUniverseSection({
               })}
             </nav>
 
-            <div className="inline-flex items-center gap-3 text-xs font-data font-semibold text-[#4B5563] self-start sm:self-auto">
+            <div className="inline-flex items-center gap-3 text-xs font-data font-semibold text-[#4B5563] self-start sm:self-auto rounded-full bg-white/85 px-3 py-1">
               <span>{state.collection.length} Ranked</span>
               <span aria-hidden="true" className="text-[#CBD5E1]">
                 ·
@@ -790,7 +797,7 @@ export function AnimeUniverseSection({
         {showCollectionPart && (
           <div className="mt-14 pt-2">
             <div className="relative z-20 flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
-              <div>
+              <div className="inline-block rounded-xl bg-white/85 px-3.5 py-2">
                 <p className="font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#6B7280]">
                   Part 1 · Completed Collection
                 </p>
@@ -798,7 +805,7 @@ export function AnimeUniverseSection({
                   Ranked 01–{String(state.collection.length).padStart(2, '0')}
                 </h3>
               </div>
-              <p className="text-xs font-medium text-[#4B5563]">
+              <p className="inline-block rounded-xl bg-white/85 px-3 py-1.5 text-xs font-medium text-[#4B5563]">
                 Tap or click any poster to flip for Life Lesson
               </p>
             </div>
@@ -859,7 +866,7 @@ export function AnimeUniverseSection({
         {showWatchingPart && (
           <div className="mt-20 pt-14 border-t border-[#DDE2EA]">
             <div className="relative z-20 flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
-              <div>
+              <div className="inline-block rounded-xl bg-white/85 px-3.5 py-2">
                 <p className="font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#6B7280]">
                   Part 2 · Currently Watching
                 </p>
@@ -867,7 +874,7 @@ export function AnimeUniverseSection({
                   In Progress · No Final Rating
                 </h3>
               </div>
-              <p className="text-xs font-medium text-[#4B5563]">
+              <p className="inline-block rounded-xl bg-white/85 px-3 py-1.5 text-xs font-medium text-[#4B5563]">
                 Separated from Completed Collection
               </p>
             </div>
@@ -916,9 +923,9 @@ export function AnimeUniverseSection({
                               </div>
                             </div>
 
-                            <div className="pt-3">
+                            <div className="mt-2.5 p-3 rounded-xl bg-white/85">
                               <div className="flex flex-wrap items-center gap-2 text-xs text-[#121417]">
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-[#D5DBE4] bg-white/85 text-[#121417] font-data text-[11px] font-bold">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-[#D5DBE4] bg-white/95 text-[#121417] font-data text-[11px] font-bold">
                                   Watching
                                 </span>
                                 <span className="font-semibold text-[#121417]">{item.statusLabel}</span>
@@ -941,7 +948,7 @@ export function AnimeUniverseSection({
                             </div>
                           </div>
 
-                          <div className="mt-5 pt-4 border-t border-[#DDE2EA]">
+                          <div className="mt-3 p-3 rounded-xl bg-white/85">
                             <div className="flex items-center justify-between text-xs mb-2">
                               <span className="text-[#4B5563] font-semibold">Episode Progress</span>
                               <span className="font-data font-bold text-[#121417]">
@@ -959,7 +966,7 @@ export function AnimeUniverseSection({
                                 type="button"
                                 disabled={busy || item.currentEp >= item.totalEp}
                                 onClick={() => onIncrementWatchingEp(item)}
-                                className="px-4 py-1.5 rounded-full text-xs font-semibold bg-white/85 border border-[#D5DBE4] text-[#121417] hover:bg-[#121417] hover:text-white hover:border-[#A8E84A] disabled:opacity-40 cursor-pointer transition-colors"
+                                className="px-4 py-1.5 rounded-full text-xs font-semibold bg-white border border-[#D5DBE4] text-[#121417] hover:bg-[#121417] hover:text-white hover:border-[#A8E84A] disabled:opacity-40 cursor-pointer transition-colors"
                               >
                                 {item.currentEp >= item.totalEp ? 'Season Reached' : 'Continue (+1 Ep)'}
                               </button>
@@ -1004,7 +1011,7 @@ export function AnimeUniverseSection({
         {showDiscoveryPart && (
           <div className="mt-20 pt-14 border-t border-[#DDE2EA]">
             <div className="relative z-20 flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-8">
-              <div>
+              <div className="inline-block rounded-xl bg-white/85 px-3.5 py-2">
                 <p className="font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#6B7280]">
                   Part 3 · Discovery Top {state.discovery.length} Watchlist
                 </p>
@@ -1013,7 +1020,7 @@ export function AnimeUniverseSection({
                 </h3>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <p className="text-xs font-medium text-[#4B5563]">
+                <p className="inline-block rounded-xl bg-white/85 px-3 py-1.5 text-xs font-medium text-[#4B5563]">
                   No life lesson until watched & confirmed
                 </p>
                 <button
@@ -1064,11 +1071,11 @@ export function AnimeUniverseSection({
                       return (
                         <div key={category}>
                           <div className="flex items-center justify-between gap-3 mb-5 pb-2 border-b border-[#DDE2EA]">
-                            <h4 className="inline-block text-base sm:text-lg font-bold text-[#121417] bg-[#F6F7F9]/85 backdrop-blur-sm rounded-lg px-2 py-0.5 -ml-2">
+                            <h4 className="inline-block text-base sm:text-lg font-bold text-[#121417] bg-white/85 rounded-lg px-2.5 py-0.5 -ml-2">
                               <span className="font-data text-sm text-[#4B5563] mr-2">{letter}.</span>
                               {category}
                             </h4>
-                            <span className="font-data text-xs font-semibold text-[#4B5563]">
+                            <span className="font-data text-xs font-semibold text-[#4B5563] bg-white/85 rounded-lg px-2.5 py-0.5">
                               {items.length} {items.length === 1 ? 'title' : 'titles'}
                             </span>
                           </div>
@@ -1091,7 +1098,7 @@ export function AnimeUniverseSection({
                                   </div>
                                 </div>
 
-                                <div className="pt-3 flex flex-col flex-1 bg-transparent">
+                                <div className="mt-2.5 p-2.5 rounded-xl bg-white/85 flex flex-col flex-1">
                                   <div className="flex items-center gap-2 text-xs text-[#121417]">
                                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-[#D5DBE4] bg-white/85 text-[#121417] font-data text-[11px] font-bold">
                                       {letter}
@@ -1166,6 +1173,7 @@ export function AnimeUniverseSection({
           <CommunityRankingsBlock
             state={state}
             voterName={voterName}
+            paused={motionPaused}
             onVoterNameChange={handleVoterNameChange}
             voteSummaries={voteSummaries}
             onVote={handleVote}
@@ -1181,6 +1189,7 @@ export function AnimeUniverseSection({
             messages={state.stickerChatMessages ?? []}
             rewardProfiles={state.rewardProfiles}
             busy={busy}
+            paused={motionPaused}
             voterId={voterId}
             voterName={voterName}
             onVoterNameChange={handleVoterNameChange}
@@ -1191,48 +1200,60 @@ export function AnimeUniverseSection({
         )}
 
         {/* ===================================================================
-            DAILY QUESTS — 3 QUESTS PER DAY
+            DAILY QUESTS + ANIME REWARDS — ONE ROTATING 3D BALL WORLD BEHIND BOTH
            =================================================================== */}
-        {showQuestsPart && (
-          <DailyQuestsBlock
-            profile={state.rewardProfiles?.[voterId]}
-            onJumpToChat={() => {
-              if (subNav === 'rewards') {
-                setSubNav('chat');
-              }
-              requestAnimationFrame(() => {
-                document.getElementById('anime-chat')?.scrollIntoView({ behavior: 'smooth' });
-              });
-            }}
-            onJumpToRankings={() => {
-              if (subNav === 'chat' || subNav === 'rewards') {
-                setSubNav('rankings');
-              }
-              requestAnimationFrame(() => {
-                document
-                  .getElementById('community-rankings')
-                  ?.scrollIntoView({ behavior: 'smooth' });
-              });
-            }}
-          />
-        )}
+        {(showQuestsPart || showRewardsPart) && (
+          <div className="relative mt-20 py-4 sm:py-6">
+            <AnimeStickerBall3D
+              imageUrl="/assets/aistudio/image_ee27f85f.png"
+              boxImageUrls={[
+                '/assets/aistudio/image_8c83c8d5.png',
+                '/assets/aistudio/image_d5843388.png',
+              ]}
+              paused={motionPaused}
+            />
 
-        {/* ===================================================================
-            REWARD SYSTEM — XP, DISCORD ROLE COLORS, STREAK, BADGES & TOP 10
-           =================================================================== */}
-        {showRewardsPart && (
-          <AnimeRewardsBlock
-            state={state}
-            voterId={voterId}
-            voterName={voterName}
-            onVoterNameChange={handleVoterNameChange}
-            onSaveProfileName={(name) =>
-              onUpdateRewardProfile({
-                voterId,
-                displayName: name.trim() || undefined,
-              })
-            }
-          />
+            <div className="relative z-10 space-y-16">
+              {showQuestsPart && (
+                <DailyQuestsBlock
+                  profile={state.rewardProfiles?.[voterId]}
+                  onJumpToChat={() => {
+                    if (subNav === 'rewards') {
+                      setSubNav('chat');
+                    }
+                    requestAnimationFrame(() => {
+                      document.getElementById('anime-chat')?.scrollIntoView({ behavior: 'smooth' });
+                    });
+                  }}
+                  onJumpToRankings={() => {
+                    if (subNav === 'chat' || subNav === 'rewards') {
+                      setSubNav('rankings');
+                    }
+                    requestAnimationFrame(() => {
+                      document
+                        .getElementById('community-rankings')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    });
+                  }}
+                />
+              )}
+
+              {showRewardsPart && (
+                <AnimeRewardsBlock
+                  state={state}
+                  voterId={voterId}
+                  voterName={voterName}
+                  onVoterNameChange={handleVoterNameChange}
+                  onSaveProfileName={(name) =>
+                    onUpdateRewardProfile({
+                      voterId,
+                      displayName: name.trim() || undefined,
+                    })
+                  }
+                />
+              )}
+            </div>
+          </div>
         )}
       </div>
 

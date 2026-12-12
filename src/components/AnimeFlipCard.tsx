@@ -107,8 +107,8 @@ export function AnimeFlipCard({
         </button>
       </div>
 
-      {/* Text directly below poster — zero overlap, crisp Apple-grade ink hierarchy */}
-      <div className="pt-3 flex flex-col flex-1 bg-transparent">
+      {/* Text directly below poster — soft white scrim behind text only, 100% readable */}
+      <div className="mt-2.5 p-2.5 rounded-xl bg-white/85 flex flex-col flex-1">
         <div className="flex items-center gap-2 text-[12px] leading-[1.35] text-[#121417] tabular-nums">
           <span
             className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-data text-[11px] font-bold tracking-tight ${

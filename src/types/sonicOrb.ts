@@ -4,6 +4,8 @@ export type OrbSyncMode = 'playback-sync' | 'web-audio-fft';
 
 export type WebAudioSourceKind = 'local-file' | 'tab-audio';
 
+export type TrackPlayMode = 'anibeats' | 'spotify' | 'video';
+
 export type SpotifyConnectionStatus =
   | 'initializing'
   | 'ready'
@@ -20,8 +22,12 @@ export interface SonicTrackItem {
   platform: 'Spotify' | 'Apple Music';
   spotifyUrl?: string;
   openLinkUrl: string;
+  mp3Url?: string;
+  previewUrl?: string;
+  youtubeVideoId?: string;
   note?: string;
   artworkUrl?: string;
+  durationMs?: number;
   /** Curated tempo/feel hint used ONLY for honest procedural playback sync when DRM blocks Web Audio FFT */
   energyProfile: {
     bpm: number;
@@ -29,6 +35,7 @@ export interface SonicTrackItem {
     depth: number; // 0..1 shifts bass pulse scale
   };
 }
+
 
 export interface OrbMotionMetrics {
   bass: number;

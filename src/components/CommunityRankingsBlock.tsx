@@ -15,10 +15,12 @@ import {
   RANKING_PERIODS,
   type AnimeVoteSummary,
 } from '../utils/communityRankings';
+import { CommunityRankingsMotionBg } from './CommunityRankingsMotionBg';
 
 interface CommunityRankingsBlockProps {
   state: AnimeUniverseState;
   voterName: string;
+  paused?: boolean;
   onVoterNameChange: (name: string) => void;
   voteSummaries: Record<string, AnimeVoteSummary>;
   onVote: (animeId: string, next: { upvoted: boolean; stars: number }) => void;
@@ -28,6 +30,7 @@ interface CommunityRankingsBlockProps {
 export function CommunityRankingsBlock({
   state,
   voterName,
+  paused = false,
   onVoterNameChange,
   voteSummaries,
   onVote,
@@ -69,79 +72,86 @@ export function CommunityRankingsBlock({
     RANKING_PERIODS.find((p) => p.key === activePeriod) ?? RANKING_PERIODS[0];
 
   return (
-    <div id="community-rankings" className="mt-20 pt-14 border-t border-[#DDE2EA]">
-      {/* Section Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
-        <div>
-          <p className="font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#6B7280]">
-            Live Leaderboard · No Login Needed · 1 Vote Per Person
-          </p>
-          <h3 className="mt-1 inline-block text-2xl sm:text-3xl font-bold tracking-tight text-[#121417] border-b border-[#A8E84A] pb-1">
-            Community Rankings
-          </h3>
-        </div>
+    <div id="community-rankings" className="mt-20">
+      <div className="relative w-screen left-1/2 -translate-x-1/2 overflow-hidden py-14 sm:py-20">
+        <CommunityRankingsMotionBg
+          imageUrl="/assets/aistudio/image_84dd5e0e.png"
+          paused={paused}
+        />
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-[#D5DBE4]">
-            <User className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
-            <input
-              type="text"
-              maxLength={80}
-              value={voterName}
-              onChange={(e) => onVoterNameChange(e.target.value)}
-              placeholder="Your name (optional)"
-              aria-label="Optional display name for community voting"
-              className="w-36 sm:w-44 bg-transparent text-xs font-medium text-[#121417] placeholder:text-[#9CA3AF] focus:outline-none"
-            />
+        <div className="relative z-10 max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12">
+          {/* Section Header */}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6 lg:max-w-[840px]">
+            <div className="inline-block rounded-xl bg-white border border-[#DDE2EA] px-4 py-2.5 shadow-sm">
+              <p className="font-data text-[11px] font-bold uppercase tracking-[0.16em] text-[#4B5563]">
+                Live Leaderboard · No Login Needed · 1 Vote Per Person
+              </p>
+              <h3 className="mt-1 inline-block text-2xl sm:text-3xl font-bold tracking-tight text-[#121417] border-b border-[#A8E84A] pb-1">
+                Community Rankings
+              </h3>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-[#D5DBE4] shadow-sm">
+                <User className="w-3.5 h-3.5 text-[#4B5563] shrink-0" />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={voterName}
+                  onChange={(e) => onVoterNameChange(e.target.value)}
+                  placeholder="Your name (optional)"
+                  aria-label="Optional display name for community voting"
+                  className="w-36 sm:w-44 bg-transparent text-xs font-medium text-[#121417] placeholder:text-[#9CA3AF] focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenSuggest}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#121417] text-white border border-[#A8E84A] hover:opacity-90 cursor-pointer transition-opacity shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#A8E84A]" />
+                <span>Suggest an Anime</span>
+              </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenSuggest}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#121417] text-white border border-[#A8E84A] hover:opacity-90 cursor-pointer transition-opacity"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#A8E84A]" />
-            <span>Suggest an Anime</span>
-          </button>
-        </div>
-      </div>
+          {/* 4 Timeframe Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-6 lg:max-w-[840px]">
+            <div
+              role="tablist"
+              aria-label="Community ranking timeframes"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {RANKING_PERIODS.map((period) => {
+                const active = activePeriod === period.key;
+                return (
+                  <button
+                    key={period.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActivePeriod(period.key)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors shadow-sm ${
+                      active
+                        ? 'bg-[#121417] text-white border border-[#A8E84A]'
+                        : 'bg-white border border-[#D5DBE4] text-[#121417] hover:border-[#A8E84A]'
+                    }`}
+                  >
+                    {period.label}
+                  </button>
+                );
+              })}
+            </div>
 
-      {/* 4 Timeframe Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div
-          role="tablist"
-          aria-label="Community ranking timeframes"
-          className="flex flex-wrap items-center gap-2"
-        >
-          {RANKING_PERIODS.map((period) => {
-            const active = activePeriod === period.key;
-            return (
-              <button
-                key={period.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActivePeriod(period.key)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#121417] text-white border border-[#A8E84A]'
-                    : 'bg-white/80 border border-[#D5DBE4] text-[#121417] hover:border-[#A8E84A]'
-                }`}
-              >
-                {period.label}
-              </button>
-            );
-          })}
-        </div>
+            <span className="px-3 py-1 rounded-full bg-white border border-[#D5DBE4] font-data text-[11px] font-semibold text-[#121417] shadow-sm">
+              Top 10 · {activePeriodMeta.windowLabel}
+            </span>
+          </div>
 
-        <span className="font-data text-[11px] font-semibold text-[#6B7280]">
-          Top 10 · {activePeriodMeta.windowLabel}
-        </span>
-      </div>
-
-      {/* Top 10 Board */}
-      {rankings.length === 0 ? (
-        <div className="rounded-[16px] bg-white/80 backdrop-blur-sm border border-[#DDE2EA] p-6">
+          {/* Top 10 Board */}
+          {rankings.length === 0 ? (
+            <div className="lg:max-w-[840px] rounded-[16px] bg-white border border-[#DDE2EA] p-6 shadow-[0_8px_28px_rgba(18,20,23,0.1)]">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E6ED]">
             <div>
               <h4 className="text-sm font-bold text-[#121417]">
@@ -201,7 +211,7 @@ export function CommunityRankingsBlock({
           </div>
         </div>
       ) : (
-        <div className="rounded-[16px] bg-white/85 backdrop-blur-sm border border-[#DDE2EA] divide-y divide-[#E5E9F0] overflow-hidden">
+        <div className="lg:max-w-[840px] rounded-[16px] bg-white border border-[#DDE2EA] divide-y divide-[#E5E9F0] overflow-hidden shadow-[0_8px_28px_rgba(18,20,23,0.1)]">
           {rankings.map((row) => {
             const isTop = row.rank === 1;
             const summary = voteSummaries[row.anime.id];
@@ -325,6 +335,8 @@ export function CommunityRankingsBlock({
           })}
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

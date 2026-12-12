@@ -139,12 +139,11 @@ export function LivingWallZone({
                 transform: isMotionOff
                   ? `translate(-50%, -50%) translate3d(0px, 0px, ${zPx}px) rotateX(${baseRotateX}deg) rotateY(${baseRotateY}deg) rotateZ(${baseRotateZ}deg) scale(${scaleVal})`
                   : `translate(-50%, -50%) translate3d(calc(var(--mx, 0) * ${mouseShiftX}px), calc(var(--my, 0) * ${mouseShiftY}px), ${zPx}px) rotateX(calc(${baseRotateX}deg + var(--my, 0) * -${mouseTiltX}deg)) rotateY(calc(${baseRotateY}deg + var(--mx, 0) * ${mouseTiltY}deg)) rotateZ(${baseRotateZ}deg) scale(${scaleVal})`,
-                opacity: 0.24,
-                filter: 'blur(3px)',
+                opacity: 0.55,
                 transition: 'transform 1500ms cubic-bezier(0.22, 1, 0.36,1)',
               }}
             >
-              {/* Continuous gentle 3D float + optional slow Discovery rotation — 35% opacity, slight blur, behind everything */}
+              {/* Continuous gentle 3D float + optional slow Discovery rotation — 55% opacity, sharp */}
               <motion.div
                 animate={
                   isMotionOff

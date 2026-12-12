@@ -2,48 +2,45 @@
 
 @layer base {
   :root {
-    --bg-canvas: #faf6f1;
-    --bg-subtle: #f5f0ea;
-    --border-hairline: #e4e4e7;
-    --ink-primary: #09090b;
-    --ink-secondary: #52525b;
-    --ink-muted: #71717a;
+    --bg-canvas: #050507;
+    --bg-surface: #0A0B0F;
+    --bg-elevated: #0E1016;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --ink-primary: #F4F2EE;
+    --ink-secondary: #A1A1AA;
+    --ink-muted: #71717A;
 
-    /* Smart World Accents */
-    --accent-indigo: #4f46e5;
-    --accent-cyan: #06b6d4;
-    --accent-rose: #e11d48;
-    --accent-emerald: #10b981;
-    --accent-violet: #7c3aed;
-    --accent-cobalt: #2563eb;
-    --accent-amber: #f59e0b;
+    --accent-orange: #EA843D;
+    --accent-orange-hot: #FF6B1A;
+    --accent-sky: #0EA5FF;
   }
 
   html {
     scroll-behavior: smooth;
-    scroll-padding-top: 84px;
-    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+    scroll-padding-top: 72px;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    color-scheme: dark;
   }
 
   body {
     margin: 0;
     overflow-x: clip;
-    background-color: #faf6f1;
-    color: #09090b;
+    background-color: #050507;
+    color: #F4F2EE;
   }
 
   h1, h2, h3, h4 {
     text-wrap: balance;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.025em;
   }
 }
 
 .font-editorial {
-  font-family: "Fraunces", Georgia, serif;
+  font-family: "Cormorant Garamond", Georgia, serif;
 }
 
 .font-data {
@@ -55,61 +52,34 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp minimalist hairline surfaces with subtle light-studio depth */
+/* Rich black dark surfaces with soft atmospheric elevation */
 .surface-card {
-  background-color: #ffffff;
-  border: 1px solid #e4e4e7;
+  background-color: #0B0C11;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 22px 54px -26px rgba(0, 0, 0, 0.78);
   transition:
     border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .surface-card:hover {
-  border-color: #cbd5e1;
-  box-shadow: 0 18px 40px -18px rgba(79, 70, 229, 0.14);
+  border-color: rgba(234, 132, 61, 0.38);
+  box-shadow: 0 26px 62px -24px rgba(0, 0, 0, 0.88);
 }
 
 .surface-subtle {
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: #090A0E;
+  border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-/* Soft studio atmospheric backdrop for light-futuristic sections */
-.studio-wash-hero {
-  background-image:
-    radial-gradient(640px 360px at 82% 18%, rgba(79, 70, 229, 0.08), transparent 70%),
-    radial-gradient(520px 320px at 14% 24%, rgba(6, 182, 212, 0.08), transparent 70%);
-}
-
-.studio-wash-anime {
-  background-image: radial-gradient(680px 340px at 90% 8%, rgba(225, 29, 72, 0.05), transparent 70%);
-}
-
-.studio-wash-music {
-  background-image:
-    radial-gradient(620px 320px at 10% 12%, rgba(16, 185, 129, 0.055), transparent 70%),
-    radial-gradient(560px 300px at 90% 18%, rgba(124, 58, 237, 0.055), transparent 70%);
-}
-
-.studio-wash-cars {
-  background-image:
-    radial-gradient(640px 320px at 85% 12%, rgba(37, 99, 235, 0.055), transparent 70%),
-    radial-gradient(480px 260px at 15% 22%, rgba(245, 158, 11, 0.045), transparent 70%);
-}
-
-.studio-wash-travel {
-  background-image: radial-gradient(680px 360px at 18% 12%, rgba(8, 145, 178, 0.065), transparent 70%);
-}
-
-/* Translucent Apple-style top bar material */
 .apple-material {
-  background-color: rgba(255, 255, 255, 0.84);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background-color: rgba(8, 8, 11, 0.88);
+  backdrop-filter: saturate(160%) blur(18px);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
 }
 
-/* Clean custom scrollbar for horizontal reels */
+/* Clean custom scrollbar */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -118,7 +88,6 @@
   scrollbar-width: none;
 }
 
-/* Seamless horizontal nav bar pattern marquee (25s per 7-tile loop) */
 @keyframes navPatternMarquee {
   0% {
     transform: translate3d(0, 0, 0);
@@ -137,6 +106,139 @@
   animation-play-state: paused;
 }
 
+@keyframes animeStickerTilt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(3.5deg);
+  }
+}
+
+.anime-sticker-bob {
+  animation-name: animeStickerTilt;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+/* Very slow, calm floating cloud orbs for Study Mode */
+@keyframes studyOrbFloatA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(42px, 28px, 0) scale(1.06);
+  }
+}
+
+@keyframes studyOrbFloatB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-46px, -30px, 0) scale(1.08);
+  }
+}
+
+@keyframes studyOrbFloatC {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(30px, -24px, 0) scale(0.96);
+  }
+}
+
+.study-orb-a {
+  animation: studyOrbFloatA 36s ease-in-out infinite;
+  will-change: transform;
+}
+
+.study-orb-b {
+  animation: studyOrbFloatB 44s ease-in-out infinite;
+  will-change: transform;
+}
+
+.study-orb-c {
+  animation: studyOrbFloatC 50s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Audio-reactive subtle animations (active only while playing) */
+@keyframes anibeatsGlobePulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.anibeats-globe-pulse {
+  animation: anibeatsGlobePulse 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes anibeatsPatternBreathe {
+  0%, 100% {
+    opacity: 0.78;
+    filter: brightness(0.96) saturate(0.95);
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.12) saturate(1.08);
+  }
+}
+
+.anibeats-pattern-playing {
+  animation: anibeatsPatternBreathe 2.8s ease-in-out infinite;
+}
+
+.anibeats-pattern-paused .nav-marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes anibeatsBarBounce {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.anibeats-eq-bar {
+  transform-origin: bottom;
+  animation-name: anibeatsBarBounce;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+/* Study Mode subtle rain shimmer dots on hover */
+@keyframes studyRainShimmer {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+
+.study-rain-dot {
+  opacity: 0;
+}
+
+.group:hover .study-rain-dot {
+  animation: studyRainShimmer 1.05s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -149,4 +251,42 @@
   .nav-marquee-track {
     animation: none;
   }
+
+  .anime-sticker-bob {
+    animation: none;
+  }
+
+  .anibeats-globe-pulse,
+  .anibeats-pattern-playing,
+  .anibeats-eq-bar,
+  .group:hover .study-rain-dot {
+    animation: none;
+  }
+
+  .study-orb-a,
+  .study-orb-b,
+  .study-orb-c {
+    animation: none;
+  }
+
+  .anibeats-loading-bar {
+    animation: none;
+  }
 }
+
+@keyframes anibeatsLoadingSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.anibeats-loading-bar {
+  width: 34%;
+  animation: anibeatsLoadingSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+
