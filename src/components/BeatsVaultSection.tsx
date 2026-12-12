@@ -154,6 +154,9 @@ export function BeatsVaultHomeView({
             <p className="text-xs sm:text-sm text-zinc-400">
               The best playlists ever made, playing inside ANIBEATS.
             </p>
+            <p className="text-[11px] text-zinc-500">
+              Curated lists originally from Spotify &amp; Apple Music
+            </p>
           </div>
 
           <div
@@ -411,7 +414,9 @@ export function BeatsVaultPlaylistView({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [openMenuTrackId]);
 
-  const playableTracks = tracks.filter((t) => Boolean(t.youtube_id || t.preview_url));
+  const playableTracks = tracks.filter((t) =>
+    Boolean(t.audio_url || t.youtube_id || t.preview_url)
+  );
   const shownTrackCount = tracks.length > 0 ? tracks.length : playlist.trackCount;
 
   return (

@@ -31,6 +31,10 @@ import type {
 } from '../types/jamendo';
 import type { LiveBeatsSong, LivePaginatedSongsResponse } from '../types/beatsLive';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
+import {
+  fetchApiJsonIfAvailable,
+  getFreeLibraryTracksInBrowser,
+} from '../utils/browserMusicApi';
 
 interface FreeLibrarySubsectionProps {
   activeJamendoTrackId: string | null;
@@ -332,39 +336,27 @@ export function FreeLibrarySubsection({
   useEffect(() => {
     let cancelled = false;
     setPopLoading(true);
-    fetch('/api/jamendo/pops')
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load POP feed.');
-        return (await res.json()) as FreeLibraryPopsResponse;
-      })
+    void fetchApiJsonIfAvailable<FreeLibraryPopsResponse>('/api/jamendo/pops')
       .then((data) => {
-        if (cancelled) return;
+        if (cancelled || !data) return;
         setPopEvents(Array.isArray(data.events) ? data.events : []);
         setPopCounts(data.counts ?? {});
         setPopTop10(Array.isArray(data.top10) ? data.top10 : []);
-      })
-      .catch(() => {
-        // non-blocking
       })
       .finally(() => {
         if (!cancelled) setPopLoading(false);
       });
 
-    fetch('/api/beats/live/free-library?limit=24')
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json()) as LivePaginatedSongsResponse;
-      })
-      .then((data) => {
-        if (cancelled || !data || !Array.isArray(data.songs)) return;
-        const mapped = data.songs
-          .filter((s) => Boolean(s.audio_url?.trim()))
-          .map(livePocketToJamendoTrack);
-        setTrendingPocketTracks(mapped);
-      })
-      .catch(() => {
-        // non-blocking
-      });
+    void fetchApiJsonIfAvailable<LivePaginatedSongsResponse>(
+      '/api/beats/live/free-library?limit=24'
+    ).then((data) => {
+      if (cancelled || !data || !Array.isArray(data.songs)) return;
+      const mapped = data.songs
+        .filter((s) => Boolean(s.audio_url?.trim()))
+        .map(livePocketToJamendoTrack);
+      setTrendingPocketTracks(mapped);
+    });
+
     return () => {
       cancelled = true;
     };
@@ -390,20 +382,28 @@ export function FreeLibrarySubsection({
     if (debouncedQuery) params.set('q', debouncedQuery);
     if (selectedGenre !== 'all') params.set('tag', selectedGenre);
 
-    fetch(`/api/free-library/tracks?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        const data = (await res.json()) as JamendoSearchResponse & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'Unable to load Free Library tracks.');
+    fetchApiJsonIfAvailable<JamendoSearchResponse & { error?: string }>(
+      `/api/free-library/tracks?${params.toString()}`,
+      { signal: controller.signal }
+    )
+      .then(async (serverData) => {
+        if (controller.signal.aborted) return;
+        if (serverData && Array.isArray(serverData.tracks) && serverData.tracks.length > 0) {
+          setTracks(serverData.tracks);
+          setHasMore(serverData.hasMore);
+          setSourceStats(serverData.sources ?? null);
+          return;
         }
-        return data;
-      })
-      .then((data) => {
-        setTracks(data.tracks);
-        setHasMore(data.hasMore);
-        setSourceStats(data.sources ?? null);
+        const browserData = await getFreeLibraryTracksInBrowser({
+          q: debouncedQuery,
+          tag: selectedGenre,
+          limit: 16,
+          offset: 0,
+        });
+        if (controller.signal.aborted) return;
+        setTracks(browserData.tracks);
+        setHasMore(browserData.hasMore);
+        setSourceStats(browserData.sources ?? null);
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
@@ -435,10 +435,16 @@ export function FreeLibrarySubsection({
     if (selectedGenre !== 'all') params.set('tag', selectedGenre);
 
     try {
-      const res = await fetch(`/api/free-library/tracks?${params.toString()}`);
-      const data = (await res.json()) as JamendoSearchResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not load more tracks.');
+      let data = await fetchApiJsonIfAvailable<JamendoSearchResponse & { error?: string }>(
+        `/api/free-library/tracks?${params.toString()}`
+      );
+      if (!data || !Array.isArray(data.tracks)) {
+        data = await getFreeLibraryTracksInBrowser({
+          q: debouncedQuery,
+          tag: selectedGenre,
+          limit: 16,
+          offset: tracks.length,
+        });
       }
       const seen = new Set(tracks.map((t) => t.id));
       const merged = [...tracks, ...data.tracks.filter((t) => !seen.has(t.id))];
@@ -521,37 +527,42 @@ export function FreeLibrarySubsection({
       try {
         const resolvedSource = resolveTrackSource(track);
         const isExternalRedirectBlocked = resolvedSource === 'audius';
-        const res = await fetch('/api/jamendo/pop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: activeUser,
-            track: {
-              id: track.id,
-              source: resolvedSource,
-              title: track.title,
-              artistName: track.artistName,
-              albumName: track.albumName,
-              imageUrl: track.imageUrl,
-              audioUrl: track.audioUrl,
-              downloadAllowed: track.downloadAllowed,
-              shareUrl: isExternalRedirectBlocked ? '' : track.shareUrl,
-              licenseUrl: isExternalRedirectBlocked ? '' : track.licenseUrl,
-              licenseLabel: track.licenseLabel,
-              artistCredit: track.artistCredit,
-              durationSec: track.durationSec,
-            },
-          }),
-        });
+        const data = await fetchApiJsonIfAvailable<FreeLibraryPopsResponse & { error?: string }>(
+          '/api/jamendo/pop',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username: activeUser,
+              track: {
+                id: track.id,
+                source: resolvedSource,
+                title: track.title,
+                artistName: track.artistName,
+                albumName: track.albumName,
+                imageUrl: track.imageUrl,
+                audioUrl: track.audioUrl,
+                downloadAllowed: track.downloadAllowed,
+                shareUrl: isExternalRedirectBlocked ? '' : track.shareUrl,
+                licenseUrl: isExternalRedirectBlocked ? '' : track.licenseUrl,
+                licenseLabel: track.licenseLabel,
+                artistCredit: track.artistCredit,
+                durationSec: track.durationSec,
+              },
+            }),
+          }
+        );
 
-        const data = (await res.json()) as FreeLibraryPopsResponse & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || 'Could not POP this song.');
+        if (data) {
+          setPopEvents(Array.isArray(data.events) ? data.events : []);
+          setPopCounts(data.counts ?? {});
+          setPopTop10(Array.isArray(data.top10) ? data.top10 : []);
+        } else {
+          setPopCounts((prev) => ({
+            ...prev,
+            [track.id]: (prev[track.id] ?? 0) + 1,
+          }));
         }
-
-        setPopEvents(Array.isArray(data.events) ? data.events : []);
-        setPopCounts(data.counts ?? {});
-        setPopTop10(Array.isArray(data.top10) ? data.top10 : []);
         onEnqueueTrack?.(track);
         onRewardsUpdated?.();
         setRecentPoppedId(track.id);

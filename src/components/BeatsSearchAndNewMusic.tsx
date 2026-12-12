@@ -442,7 +442,7 @@ export function BeatsSearchResultsPage({
             onPopTrack={onPopTrack}
             emptyMessage={
               query.trim()
-                ? `No songs found for "${query.trim()}". Try another title or artist.`
+                ? 'No results, try another spelling'
                 : 'Type any song, artist, or "new SZA" in the search bar above.'
             }
           />

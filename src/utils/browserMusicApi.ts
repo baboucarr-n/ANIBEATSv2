@@ -1,0 +1,1134 @@
+import type { BeatsRoomKey } from '../data/beatsRoomsData';
+import { YOUTUBE_ROOMS_CATALOG } from '../data/youtubeRoomsCatalog';
+import { VAULT_TRACK_BANK, searchLocalVaultSongs } from '../data/vaultData';
+import { buildBeatsSonicQueue } from './beatsQueueBuilder';
+import type {
+  LiveBeatsSong,
+  LivePaginatedSongsResponse,
+  LiveSearchResponse,
+  LiveTrendingPageResponse,
+  LiveVibeTag,
+  NewReleasesPageResponse,
+} from '../types/beatsLive';
+import type { JamendoSearchResponse, JamendoTrack } from '../types/jamendo';
+import type {
+  AudioQualityMode,
+  CachedUnifiedPlayResponse,
+  CachedUnifiedSourceKey,
+} from './beatsClientCache';
+
+const AUDIUS_DISCOVERY_BASE = 'https://discoveryprovider.audius.co/v1';
+const AUDIUS_APP_NAME = 'ANIBEATS';
+
+let backendApiAvailability: 'unknown' | 'available' | 'unavailable' = 'unknown';
+
+export function isBackendApiUnavailable(): boolean {
+  return backendApiAvailability === 'unavailable';
+}
+
+export function resetBackendApiAvailabilityForTest(): void {
+  backendApiAvailability = 'unknown';
+}
+
+/**
+ * Probes an `/api/*` endpoint safely.
+ * On Vercel static hosting (`vite build`), `/api/*` either returns 404 or `200 OK` HTML (`index.html`).
+ * Detecting non-JSON once avoids slow/broken `/api/*` calls on subsequent interactions.
+ */
+export async function fetchApiJsonIfAvailable<T>(
+  url: string,
+  init?: RequestInit & { timeoutMs?: number }
+): Promise<T | null> {
+  if (backendApiAvailability === 'unavailable') return null;
+
+  try {
+    const { timeoutMs = 4000, ...reqInit } = init ?? {};
+    const signal = reqInit.signal ?? AbortSignal.timeout(timeoutMs);
+    const res = await fetch(url, { ...reqInit, signal });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+    if (!contentType.includes('application/json')) {
+      if (res.status === 404 || contentType.includes('text/html')) {
+        backendApiAvailability = 'unavailable';
+      }
+      return null;
+    }
+
+    if (!res.ok) return null;
+    backendApiAvailability = 'available';
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+/* ============================================================================
+ * Optional Browser Upstash Redis Cache (VITE_UPSTASH_REDIS_REST_URL)
+ * Zero-dependency: silently skipped if unconfigured or unreachable.
+ * ========================================================================== */
+
+function getBrowserRedisConfig(): { url: string; token?: string } | null {
+  const env = (import.meta as { env?: Record<string, string | undefined> }).env;
+  const rawUrl = env?.VITE_UPSTASH_REDIS_REST_URL?.trim();
+  if (!rawUrl || !rawUrl.startsWith('http')) return null;
+  const rawToken = env?.VITE_UPSTASH_REDIS_REST_TOKEN?.trim();
+  return {
+    url: rawUrl.replace(/\/+$/, ''),
+    token: rawToken || undefined,
+  };
+}
+
+export async function optionalBrowserRedisGetJson<T>(key: string): Promise<T | null> {
+  const cfg = getBrowserRedisConfig();
+  if (!cfg) return null;
+  try {
+    const headers: Record<string, string> = {};
+    if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+    const res = await fetch(`${cfg.url}/get/${encodeURIComponent(key)}`, {
+      headers,
+      signal: AbortSignal.timeout(800),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { result?: string | null };
+    if (!json?.result) return null;
+    return JSON.parse(json.result) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function optionalBrowserRedisSetJson(
+  key: string,
+  value: unknown,
+  ttlSeconds = 86400
+): Promise<void> {
+  const cfg = getBrowserRedisConfig();
+  if (!cfg || !cfg.token) return;
+  try {
+    await fetch(`${cfg.url}/set/${encodeURIComponent(key)}?EX=${ttlSeconds}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'text/plain',
+      },
+      body: JSON.stringify(value),
+      signal: AbortSignal.timeout(800),
+    });
+  } catch {
+    // completely optional
+  }
+}
+
+/* ============================================================================
+ * Helpers & Normalizers
+ * ========================================================================== */
+
+function cleanText(val: unknown): string {
+  return String(val ?? '')
+    .replace(/\(\s*Genre\s*:[^)]*\)/gi, ' ')
+    .replace(/\[\s*Genre\s*:[^\]]*\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizePairKey(title: string, artist: string): string {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\s+(feat\.?|ft\.?|featuring|&|x)\s+.+$/i, '')
+      .replace(/[^a-z0-9]/g, '');
+  return `${norm(artist)}::${norm(title)}`;
+}
+
+function simpleHash(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function classifyRoomFromText(title: string, artist: string, genre = ''): BeatsRoomKey {
+  const text = `${title} ${artist} ${genre}`.toLowerCase();
+  if (
+    /(afrobeat|amapiano|asake|wizkid|burna|davido|rema|tyla|tems|ayra|omah|fireboy|kizz|naira|buju|bnxn|ckay|kabza|maphorisa|wande|olamide|seyi|shoday)/i.test(
+      text
+    )
+  ) {
+    return 'african-music';
+  }
+  if (/(lofi|lo-fi|chillhop|study beats|jinsang|nujabes|idealism|kupla|eevee)/i.test(text)) {
+    return 'lofi';
+  }
+  if (/(piano|nocturne|classical|debussy|chopin|einaudi|yiruma|satie|bach|beethoven|mozart)/i.test(text)) {
+    return 'classical-piano';
+  }
+  if (/(study|ambient|focus|meditation|binaural|max richter|brian eno|nils frahm)/i.test(text)) {
+    return 'study-music';
+  }
+  if (/(hip[\s-]?hop|rap|trap|drill|kendrick|drake|travis scott|future|gunna|21 savage|j\.? cole|nas|eminem|central cee|doechii)/i.test(text)) {
+    return 'rap';
+  }
+  if (/(r&b|rnb|soul|neo[\s-]?soul|sza|giveon|brent faiyaz|daniel caesar|summer walker|weeknd|usher|h\.e\.r\.|kehlani|leon thomas|frank ocean)/i.test(text)) {
+    return 'rnb';
+  }
+  return 'elsewhere';
+}
+
+function defaultVibeForRoom(room: BeatsRoomKey): LiveVibeTag {
+  switch (room) {
+    case 'rap':
+      return 'Hype';
+    case 'rnb':
+      return 'Soul';
+    case 'african-music':
+      return 'Golden Hour';
+    case 'classical-piano':
+    case 'lofi':
+    case 'study-music':
+      return 'Chill';
+    default:
+      return 'Night Drive';
+  }
+}
+
+function findYoutubeIdFromLocalCatalog(title: string, artist: string): string | undefined {
+  const targetKey = normalizePairKey(title, artist);
+  for (const roomList of Object.values(YOUTUBE_ROOMS_CATALOG)) {
+    for (const catItem of roomList) {
+      if (catItem.youtubeVideoId && normalizePairKey(catItem.title, catItem.artist) === targetKey) {
+        return catItem.youtubeVideoId;
+      }
+    }
+  }
+  for (const list of Object.values(VAULT_TRACK_BANK)) {
+    for (const item of list) {
+      if (item.y && normalizePairKey(item.t, item.a) === targetKey) {
+        return item.y;
+      }
+    }
+  }
+  return undefined;
+}
+
+/* ============================================================================
+ * CORS-Safe Public No-Key Browser Sources
+ * 1. iTunes Search API (fetch, CORS *)
+ * 2. Deezer API (JSONP <script>)
+ * 3. Audius Discovery API (fetch, CORS *)
+ * ========================================================================== */
+
+export async function searchItunesInBrowser(
+  query: string,
+  limit = 20,
+  timeoutMs = 1800
+): Promise<LiveBeatsSong[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  try {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(
+      cleanQ
+    )}&media=music&entity=song&limit=${Math.min(50, Math.max(1, limit))}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      results?: Array<{
+        trackId?: number;
+        trackName?: string;
+        artistName?: string;
+        artworkUrl100?: string;
+        artworkUrl60?: string;
+        previewUrl?: string;
+        trackTimeMillis?: number;
+        primaryGenreName?: string;
+        releaseDate?: string;
+      }>;
+    };
+    const list = Array.isArray(data.results) ? data.results : [];
+    const out: LiveBeatsSong[] = [];
+    list.forEach((item, idx) => {
+      const title = cleanText(item.trackName);
+      const artist = cleanText(item.artistName);
+      if (!title || !artist) return;
+      const rawArt = String(item.artworkUrl100 || item.artworkUrl60 || '').trim();
+      const cover = rawArt.replace(/\/\d+x\d+(bb)?\./i, '/300x300bb.');
+      const preview =
+        typeof item.previewUrl === 'string' && item.previewUrl.startsWith('http')
+          ? item.previewUrl
+          : undefined;
+      if (!cover && !preview) return;
+      const room = classifyRoomFromText(title, artist, item.primaryGenreName || '');
+      const ytId = findYoutubeIdFromLocalCatalog(title, artist);
+      out.push({
+        id: `itunes-${item.trackId ?? simpleHash(`${artist}:${title}`)}`,
+        title,
+        artist,
+        cover_url: cover,
+        room,
+        vibe: defaultVibeForRoom(room),
+        preview_url: preview,
+        youtube_id: ytId,
+        sourceProvider: 'itunes',
+        rankScore: 94 - idx * 0.6,
+        durationSec:
+          typeof item.trackTimeMillis === 'number' && item.trackTimeMillis > 0
+            ? Math.round(item.trackTimeMillis / 1000)
+            : 195,
+        releaseDate: item.releaseDate,
+      });
+    });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchItunesTopChartInBrowser(
+  limit = 40,
+  timeoutMs = 2000
+): Promise<LiveBeatsSong[]> {
+  try {
+    const res = await fetch(
+      `https://itunes.apple.com/us/rss/topsongs/limit=${Math.min(50, limit)}/json`,
+      { signal: AbortSignal.timeout(timeoutMs) }
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      feed?: {
+        entry?: Array<{
+          id?: { attributes?: { 'im:id'?: string } };
+          'im:name'?: { label?: string };
+          'im:artist'?: { label?: string };
+          'im:image'?: Array<{ label?: string }>;
+          category?: { attributes?: { label?: string } };
+          link?: Array<{ attributes?: { type?: string; href?: string } }>;
+        }>;
+      };
+    };
+    const entries = Array.isArray(json.feed?.entry) ? json.feed.entry : [];
+    const out: LiveBeatsSong[] = [];
+    entries.forEach((entry, idx) => {
+      const title = cleanText(entry['im:name']?.label);
+      const artist = cleanText(entry['im:artist']?.label);
+      if (!title || !artist) return;
+      const imgs = Array.isArray(entry['im:image']) ? entry['im:image'] : [];
+      const rawImg = imgs[imgs.length - 1]?.label || imgs[0]?.label || '';
+      const cover = rawImg.replace(/\/\d+x\d+(bb)?\./i, '/300x300bb.');
+      const audioLink = (entry.link || []).find((l) =>
+        l.attributes?.type?.includes('audio')
+      )?.attributes?.href;
+      const genre = entry.category?.attributes?.label || '';
+      const room = classifyRoomFromText(title, artist, genre);
+      const ytId = findYoutubeIdFromLocalCatalog(title, artist);
+      out.push({
+        id: `itunes-top-${entry.id?.attributes?.['im:id'] || simpleHash(`${artist}:${title}`)}`,
+        title,
+        artist,
+        cover_url: cover,
+        room,
+        vibe: defaultVibeForRoom(room),
+        preview_url: audioLink && audioLink.startsWith('http') ? audioLink : undefined,
+        youtube_id: ytId,
+        sourceProvider: 'itunes',
+        rankScore: 98 - idx * 0.5,
+        durationSec: 195,
+      });
+    });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+let jsonpSeq = 0;
+
+function fetchDeezerJsonp<T>(url: string, timeoutMs = 1800): Promise<T | null> {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const cbName = `__anibeatsDzCb_${Date.now()}_${++jsonpSeq}`;
+    const win = window as unknown as Record<string, unknown>;
+    let settled = false;
+    const script = document.createElement('script');
+
+    const cleanup = () => {
+      try {
+        delete win[cbName];
+      } catch {
+        win[cbName] = undefined;
+      }
+      if (script.parentNode) {
+        script.parentNode.removeChild(script);
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    }, timeoutMs);
+
+    win[cbName] = (payload: T) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      cleanup();
+      resolve(payload);
+    };
+
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      cleanup();
+      resolve(null);
+    };
+
+    const sep = url.includes('?') ? '&' : '?';
+    script.src = `${url}${sep}output=jsonp&callback=${encodeURIComponent(cbName)}`;
+    script.async = true;
+    (document.head || document.body || document.documentElement).appendChild(script);
+  });
+}
+
+interface DeezerTrackItem {
+  id?: number | string;
+  title?: string;
+  title_short?: string;
+  duration?: number;
+  preview?: string;
+  artist?: { name?: string };
+  album?: { cover_big?: string; cover_medium?: string; cover_xl?: string };
+}
+
+function mapDeezerItems(items: DeezerTrackItem[]): LiveBeatsSong[] {
+  const out: LiveBeatsSong[] = [];
+  items.forEach((item, idx) => {
+    const title = cleanText(item.title_short || item.title);
+    const artist = cleanText(item.artist?.name);
+    if (!title || !artist) return;
+    const cover =
+      item.album?.cover_big || item.album?.cover_medium || item.album?.cover_xl || '';
+    const preview =
+      typeof item.preview === 'string' && item.preview.startsWith('http')
+        ? item.preview
+        : undefined;
+    if (!cover && !preview) return;
+    const room = classifyRoomFromText(title, artist);
+    const ytId = findYoutubeIdFromLocalCatalog(title, artist);
+    out.push({
+      id: `deezer-${item.id ?? simpleHash(`${artist}:${title}`)}`,
+      title,
+      artist,
+      cover_url: cover,
+      room,
+      vibe: defaultVibeForRoom(room),
+      preview_url: preview,
+      youtube_id: ytId,
+      sourceProvider: 'deezer',
+      rankScore: 93 - idx * 0.6,
+      durationSec:
+        typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 195,
+    });
+  });
+  return out;
+}
+
+export async function searchDeezerInBrowser(
+  query: string,
+  limit = 20,
+  timeoutMs = 1800
+): Promise<LiveBeatsSong[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  const data = await fetchDeezerJsonp<{ data?: DeezerTrackItem[] }>(
+    `https://api.deezer.com/search?q=${encodeURIComponent(cleanQ)}&limit=${Math.min(40, limit)}`,
+    timeoutMs
+  );
+  return Array.isArray(data?.data) ? mapDeezerItems(data.data) : [];
+}
+
+export async function fetchDeezerChartInBrowser(
+  limit = 40,
+  timeoutMs = 1900
+): Promise<LiveBeatsSong[]> {
+  const data = await fetchDeezerJsonp<{ data?: DeezerTrackItem[] }>(
+    `https://api.deezer.com/chart/0/tracks?limit=${Math.min(50, limit)}`,
+    timeoutMs
+  );
+  return Array.isArray(data?.data) ? mapDeezerItems(data.data) : [];
+}
+
+interface AudiusTrackItem {
+  id?: string;
+  title?: string;
+  duration?: number;
+  genre?: string;
+  mood?: string;
+  user?: { name?: string };
+  artwork?: { '480x480'?: string; '150x150'?: string; '1000x1000'?: string };
+  is_streamable?: boolean;
+}
+
+function mapAudiusItems(items: AudiusTrackItem[]): LiveBeatsSong[] {
+  const out: LiveBeatsSong[] = [];
+  items.forEach((item, idx) => {
+    const id = String(item.id ?? '').trim();
+    const title = cleanText(item.title);
+    const artist = cleanText(item.user?.name);
+    if (!id || !title || !artist || item.is_streamable === false) return;
+    const cover =
+      item.artwork?.['480x480'] || item.artwork?.['150x150'] || item.artwork?.['1000x1000'] || '';
+    const streamUrl = `${AUDIUS_DISCOVERY_BASE}/tracks/${encodeURIComponent(
+      id
+    )}/stream?app_name=${AUDIUS_APP_NAME}`;
+    const room = classifyRoomFromText(title, artist, `${item.genre || ''} ${item.mood || ''}`);
+    out.push({
+      id: `audius:${id}`,
+      title,
+      artist,
+      cover_url: cover,
+      room,
+      vibe: defaultVibeForRoom(room),
+      audio_url: streamUrl,
+      credit: `Music by ${artist} · Audius`,
+      sourceProvider: 'audius',
+      rankScore: 88 - idx * 0.5,
+      durationSec:
+        typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 185,
+      isFreeLibraryPocket: true,
+      downloadAllowed: true,
+      downloadUrl: streamUrl,
+    });
+  });
+  return out;
+}
+
+export async function searchAudiusInBrowser(
+  query: string,
+  limit = 12,
+  timeoutMs = 1700
+): Promise<LiveBeatsSong[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  try {
+    const res = await fetch(
+      `${AUDIUS_DISCOVERY_BASE}/tracks/search?query=${encodeURIComponent(
+        cleanQ
+      )}&limit=${Math.min(24, limit)}&app_name=${AUDIUS_APP_NAME}`,
+      { signal: AbortSignal.timeout(timeoutMs) }
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: AudiusTrackItem[] };
+    return Array.isArray(json.data) ? mapAudiusItems(json.data) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAudiusTrendingInBrowser(
+  limit = 20,
+  genre?: string,
+  timeoutMs = 1800
+): Promise<LiveBeatsSong[]> {
+  try {
+    const params = new URLSearchParams({
+      limit: String(Math.min(30, limit)),
+      app_name: AUDIUS_APP_NAME,
+    });
+    if (genre) params.set('genre', genre);
+    const res = await fetch(`${AUDIUS_DISCOVERY_BASE}/tracks/trending?${params.toString()}`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: AudiusTrackItem[] };
+    return Array.isArray(json.data) ? mapAudiusItems(json.data) : [];
+  } catch {
+    return [];
+  }
+}
+
+/* ============================================================================
+ * Smart Deduplication & Local Fallbacks
+ * ========================================================================== */
+
+function mergeAndDeduplicateSongs(...lists: LiveBeatsSong[][]): LiveBeatsSong[] {
+  const map = new Map<string, LiveBeatsSong>();
+  for (const list of lists) {
+    for (const song of list) {
+      if (!song?.title || !song?.artist) continue;
+      const key = normalizePairKey(song.title, song.artist);
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { ...song });
+      } else {
+        // Merge best cover, preview_url (prefer stable iTunes preview over expiring Deezer), audio_url, youtube_id
+        const betterPreview =
+          existing.preview_url && existing.preview_url.includes('itunes.apple.com')
+            ? existing.preview_url
+            : song.preview_url && song.preview_url.includes('itunes.apple.com')
+              ? song.preview_url
+              : existing.preview_url || song.preview_url;
+        const betterCover =
+          existing.cover_url && !existing.cover_url.includes('i.ytimg.com')
+            ? existing.cover_url
+            : song.cover_url || existing.cover_url;
+        map.set(key, {
+          ...existing,
+          cover_url: betterCover,
+          preview_url: betterPreview,
+          audio_url: existing.audio_url || song.audio_url,
+          youtube_id: existing.youtube_id || song.youtube_id,
+          isFreeLibraryPocket: Boolean(existing.isFreeLibraryPocket || song.isFreeLibraryPocket),
+          rankScore: Math.max(existing.rankScore || 0, song.rankScore || 0),
+        });
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+function getLocalFallbackSongsForRoom(room: BeatsRoomKey, limit = 30): LiveBeatsSong[] {
+  const out: LiveBeatsSong[] = [];
+  const seen = new Set<string>();
+
+  for (const track of buildBeatsSonicQueue()) {
+    if (track.roomKey !== room) continue;
+    const key = normalizePairKey(track.title, track.artist);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: `curated-${track.id}`,
+      title: track.title,
+      artist: track.artist,
+      cover_url:
+        track.artworkUrl ||
+        (track.youtubeVideoId
+          ? `https://i.ytimg.com/vi/${track.youtubeVideoId}/hqdefault.jpg`
+          : ''),
+      room,
+      vibe: defaultVibeForRoom(room),
+      audio_url: track.mp3Url,
+      preview_url: track.previewUrl,
+      youtube_id: track.youtubeVideoId,
+      spotify_url: track.spotifyUrl,
+      sourceProvider: 'curated',
+      rankScore: 95,
+      durationSec: track.durationMs ? Math.round(track.durationMs / 1000) : 200,
+      inDb: true,
+    });
+  }
+
+  for (const list of Object.values(VAULT_TRACK_BANK)) {
+    for (const t of list) {
+      if (t.r !== room) continue;
+      const key = normalizePairKey(t.t, t.a);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: `vault-room-${simpleHash(t.nk)}`,
+        title: t.t,
+        artist: t.a,
+        cover_url: t.c,
+        room: t.r,
+        vibe: t.v,
+        preview_url: t.p,
+        youtube_id: t.y,
+        youtube_id_alts: t.ya,
+        sourceProvider: t.p ? 'itunes' : 'ytmusic',
+        rankScore: 86,
+        durationSec: t.d,
+        inDb: true,
+      });
+      if (out.length >= limit) return out;
+    }
+  }
+
+  return out;
+}
+
+export function getLocalTrendingFallbackSongs(limit = 40): LiveBeatsSong[] {
+  const buckets = [
+    ...(VAULT_TRACK_BANK['hits-today'] ?? []),
+    ...(VAULT_TRACK_BANK['afrobeats-hits'] ?? []),
+    ...(VAULT_TRACK_BANK['rap-caviar'] ?? []),
+    ...(VAULT_TRACK_BANK['rnb-2026'] ?? []),
+    ...(VAULT_TRACK_BANK['hits-global'] ?? []),
+  ];
+  const seen = new Set<string>();
+  const out: LiveBeatsSong[] = [];
+  for (const t of buckets) {
+    const key = normalizePairKey(t.t, t.a);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: `local-trend-${simpleHash(t.nk)}`,
+      title: t.t,
+      artist: t.a,
+      cover_url: t.c,
+      room: t.r,
+      vibe: t.v,
+      preview_url: t.p,
+      youtube_id: t.y,
+      youtube_id_alts: t.ya,
+      sourceProvider: t.p ? 'itunes' : 'ytmusic',
+      rankScore: 90,
+      durationSec: t.d,
+      inDb: true,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/* ============================================================================
+ * Browser-Native Feature Endpoints (used on Vercel or whenever /api/* unavailable)
+ * ========================================================================== */
+
+export async function searchMusicInBrowser(
+  query: string,
+  page = 1,
+  limit = 20
+): Promise<LiveSearchResponse> {
+  const startMs = Date.now();
+  const cleanQ = query.trim();
+  if (!cleanQ) {
+    return {
+      query: '',
+      room: 'all',
+      songs: [],
+      page: 1,
+      limit,
+      total: 0,
+      totalPages: 1,
+      hasMore: false,
+      fromLiveYtMusic: false,
+      sourcesUsed: [],
+      elapsedMs: 0,
+    };
+  }
+
+  const [itunesRes, deezerRes, audiusRes] = await Promise.allSettled([
+    searchItunesInBrowser(cleanQ, 25, 1750),
+    searchDeezerInBrowser(cleanQ, 25, 1750),
+    searchAudiusInBrowser(cleanQ, 10, 1600),
+  ]);
+
+  const itunes = itunesRes.status === 'fulfilled' ? itunesRes.value : [];
+  const deezer = deezerRes.status === 'fulfilled' ? deezerRes.value : [];
+  const audius = audiusRes.status === 'fulfilled' ? audiusRes.value : [];
+  const localVaultMatches = searchLocalVaultSongs(cleanQ, 15);
+
+  const merged = mergeAndDeduplicateSongs(itunes, deezer, localVaultMatches, audius);
+  const qLower = cleanQ.toLowerCase();
+  merged.sort((a, b) => {
+    const aExact =
+      a.artist.toLowerCase() === qLower || a.title.toLowerCase() === qLower ? 25 : 0;
+    const bExact =
+      b.artist.toLowerCase() === qLower || b.title.toLowerCase() === qLower ? 25 : 0;
+    const aStarts =
+      a.artist.toLowerCase().startsWith(qLower) || a.title.toLowerCase().startsWith(qLower)
+        ? 12
+        : 0;
+    const bStarts =
+      b.artist.toLowerCase().startsWith(qLower) || b.title.toLowerCase().startsWith(qLower)
+        ? 12
+        : 0;
+    return (b.rankScore + bExact + bStarts) - (a.rankScore + aExact + aStarts);
+  });
+
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.max(1, limit);
+  const startIdx = (safePage - 1) * safeLimit;
+  const paged = merged.slice(startIdx, startIdx + safeLimit);
+  const totalPages = Math.max(1, Math.ceil(merged.length / safeLimit));
+
+  const sourcesUsed: string[] = [];
+  if (itunes.length > 0) sourcesUsed.push('iTunes');
+  if (deezer.length > 0) sourcesUsed.push('Deezer');
+  if (audius.length > 0) sourcesUsed.push('Audius');
+  if (localVaultMatches.length > 0) sourcesUsed.push('Catalog');
+
+  return {
+    query: cleanQ,
+    room: 'all',
+    songs: paged,
+    page: safePage,
+    limit: safeLimit,
+    total: merged.length,
+    totalPages,
+    hasMore: safePage < totalPages,
+    fromLiveYtMusic: false,
+    sourcesUsed,
+    elapsedMs: Date.now() - startMs,
+  };
+}
+
+export async function getTrendingSongsInBrowser(
+  page = 1,
+  limit = 20
+): Promise<LiveTrendingPageResponse> {
+  const redisKey = `trending:global:v1`;
+  let allSongs: LiveBeatsSong[] | null = await optionalBrowserRedisGetJson<LiveBeatsSong[]>(
+    redisKey
+  );
+
+  const sourcesActive: string[] = [];
+  if (!allSongs || allSongs.length === 0) {
+    const [itunesRes, deezerRes, audiusRes] = await Promise.allSettled([
+      fetchItunesTopChartInBrowser(40, 2000),
+      fetchDeezerChartInBrowser(40, 2000),
+      fetchAudiusTrendingInBrowser(15, undefined, 1800),
+    ]);
+    const itunes = itunesRes.status === 'fulfilled' ? itunesRes.value : [];
+    const deezer = deezerRes.status === 'fulfilled' ? deezerRes.value : [];
+    const audius = audiusRes.status === 'fulfilled' ? audiusRes.value : [];
+    if (itunes.length > 0) sourcesActive.push('iTunes');
+    if (deezer.length > 0) sourcesActive.push('Deezer');
+    if (audius.length > 0) sourcesActive.push('Audius');
+
+    const localFallback = getLocalTrendingFallbackSongs(40);
+    allSongs = mergeAndDeduplicateSongs(itunes, deezer, audius, localFallback);
+
+    if (itunes.length > 0 || deezer.length > 0) {
+      void optionalBrowserRedisSetJson(redisKey, allSongs.slice(0, 60), 86400);
+    }
+  } else {
+    sourcesActive.push('Redis Cache');
+  }
+
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.max(1, limit);
+  const totalPages = Math.max(1, Math.ceil(allSongs.length / safeLimit));
+  const clampedPage = Math.min(safePage, totalPages);
+  const startIdx = (clampedPage - 1) * safeLimit;
+
+  return {
+    songs: allSongs.slice(startIdx, startIdx + safeLimit),
+    page: clampedPage,
+    limit: safeLimit,
+    total: allSongs.length,
+    totalPages,
+    updatedAt: new Date().toISOString(),
+    updatedAgoLabel: 'Updated live',
+    sourcesActive,
+    staleFromCache: false,
+  };
+}
+
+const ROOM_BROWSER_QUERIES: Record<BeatsRoomKey, { query: string; audiusGenre?: string }> = {
+  rap: { query: 'Kendrick Lamar Drake Travis Scott Rap Hip-Hop', audiusGenre: 'Hip-Hop/Rap' },
+  rnb: { query: 'SZA Giveon Brent Faiyaz Daniel Caesar R&B', audiusGenre: 'R&B/Soul' },
+  'african-music': { query: 'Asake Wizkid Tyla Burna Boy Rema Afrobeats' },
+  'classical-piano': { query: 'Ludovico Einaudi Debussy Yiruma Solo Piano' },
+  lofi: { query: 'Lofi beats chillhop instrumental', audiusGenre: 'Electronic' },
+  'study-music': { query: 'Instrumental study ambient focus piano' },
+  elsewhere: { query: 'Bad Bunny Rosalia Tems Fujii Kaze Global' },
+  'on-the-radar': { query: 'Indie soul alternative new wave', audiusGenre: 'Electronic' },
+};
+
+export async function getRoomSongsInBrowser(
+  room: BeatsRoomKey,
+  page = 1,
+  limit = 20
+): Promise<LivePaginatedSongsResponse> {
+  const redisKey = `trending:room:${room}:v1`;
+  let allSongs: LiveBeatsSong[] | null = await optionalBrowserRedisGetJson<LiveBeatsSong[]>(
+    redisKey
+  );
+
+  if (!allSongs || allSongs.length === 0) {
+    const cfg = ROOM_BROWSER_QUERIES[room] ?? { query: 'Top Music' };
+    const [itunesRes, deezerRes, audiusRes] = await Promise.allSettled([
+      searchItunesInBrowser(cfg.query, 24, 1900),
+      searchDeezerInBrowser(cfg.query, 24, 1900),
+      fetchAudiusTrendingInBrowser(12, cfg.audiusGenre, 1800),
+    ]);
+    const tagRoom = (list: LiveBeatsSong[]) =>
+      list.map((s) => ({ ...s, room, vibe: defaultVibeForRoom(room) }));
+
+    const itunes = itunesRes.status === 'fulfilled' ? tagRoom(itunesRes.value) : [];
+    const deezer = deezerRes.status === 'fulfilled' ? tagRoom(deezerRes.value) : [];
+    const audius = audiusRes.status === 'fulfilled' ? tagRoom(audiusRes.value) : [];
+    const localCurated = getLocalFallbackSongsForRoom(room, 40);
+
+    allSongs = mergeAndDeduplicateSongs(localCurated, itunes, deezer, audius);
+    if (itunes.length > 0 || deezer.length > 0) {
+      void optionalBrowserRedisSetJson(redisKey, allSongs.slice(0, 60), 86400);
+    }
+  }
+
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.max(1, limit);
+  const totalPages = Math.max(1, Math.ceil(allSongs.length / safeLimit));
+  const clampedPage = Math.min(safePage, totalPages);
+  const startIdx = (clampedPage - 1) * safeLimit;
+
+  return {
+    room,
+    songs: allSongs.slice(startIdx, startIdx + safeLimit),
+    page: clampedPage,
+    limit: safeLimit,
+    total: allSongs.length,
+    totalPages,
+    updatedAt: new Date().toISOString(),
+    updatedAgoLabel: 'Updated live',
+  };
+}
+
+export async function getNewReleasesInBrowser(
+  page = 1,
+  limit = 20
+): Promise<NewReleasesPageResponse> {
+  const [itunesRes, deezerRes, audiusRes] = await Promise.allSettled([
+    fetchItunesTopChartInBrowser(40, 2000),
+    fetchDeezerChartInBrowser(40, 2000),
+    fetchAudiusTrendingInBrowser(15, undefined, 1800),
+  ]);
+  const itunes = itunesRes.status === 'fulfilled' ? itunesRes.value : [];
+  const deezer = deezerRes.status === 'fulfilled' ? deezerRes.value : [];
+  const audius = audiusRes.status === 'fulfilled' ? audiusRes.value : [];
+  const newBank = (VAULT_TRACK_BANK['hits-new'] ?? []).map<LiveBeatsSong>((t) => ({
+    id: `vault-new-${simpleHash(t.nk)}`,
+    title: t.t,
+    artist: t.a,
+    cover_url: t.c,
+    room: t.r,
+    vibe: t.v,
+    preview_url: t.p,
+    youtube_id: t.y,
+    sourceProvider: t.p ? 'itunes' : 'ytmusic',
+    rankScore: 89,
+    durationSec: t.d,
+    inDb: true,
+  }));
+
+  const merged = mergeAndDeduplicateSongs(itunes, deezer, audius, newBank);
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.max(1, limit);
+  const totalPages = Math.max(1, Math.ceil(merged.length / safeLimit));
+  const startIdx = (safePage - 1) * safeLimit;
+
+  return {
+    songs: merged.slice(startIdx, startIdx + safeLimit),
+    page: safePage,
+    limit: safeLimit,
+    total: merged.length,
+    totalPages,
+    hasMore: safePage < totalPages,
+    updatedAt: new Date().toISOString(),
+    updatedAgoLabel: 'Updated live',
+    dateKey: new Date().toISOString().slice(0, 10),
+    sourcesActive: ['iTunes', 'Deezer', 'Audius'],
+  };
+}
+
+export async function getFreeLibraryTracksInBrowser(opts: {
+  q?: string;
+  tag?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<JamendoSearchResponse> {
+  const limit = opts.limit ?? 16;
+  const offset = opts.offset ?? 0;
+  const q = opts.q?.trim();
+  const tagMap: Record<string, string> = {
+    hiphop: 'Hip-Hop/Rap',
+    rnb: 'R&B/Soul',
+    soul: 'R&B/Soul',
+    electronic: 'Electronic',
+    jazz: 'Jazz',
+    rock: 'Rock',
+    pop: 'Pop',
+    world: 'Afrobeats',
+    chillout: 'Chill',
+    study: 'Ambient',
+    classical: 'Classical',
+  };
+
+  let songs: LiveBeatsSong[] = [];
+  if (q) {
+    songs = await searchAudiusInBrowser(q, 24, 2200);
+  } else if (opts.tag && opts.tag !== 'all') {
+    const mapped = tagMap[opts.tag] || opts.tag;
+    songs = await searchAudiusInBrowser(mapped, 24, 2200);
+  } else {
+    songs = await fetchAudiusTrendingInBrowser(24, undefined, 2200);
+  }
+
+  const sliced = songs.slice(offset, offset + limit);
+  const tracks: JamendoTrack[] = sliced.map((s) => {
+    const rawId = s.id.replace(/^audius:/, '');
+    const streamUrl = s.audio_url || '';
+    return {
+      id: s.id,
+      source: 'audius',
+      sourceTrackId: rawId,
+      title: s.title,
+      artistId: '',
+      artistName: s.artist,
+      albumName: 'Audius Free Library',
+      albumId: '',
+      durationSec: s.durationSec || 185,
+      releasedate: '',
+      imageUrl: s.cover_url,
+      audioUrl: streamUrl,
+      downloadUrl: streamUrl,
+      downloadAllowed: true,
+      shareUrl: '',
+      licenseUrl: '',
+      licenseLabel: 'Audius Stream',
+      artistCredit: `Music by ${s.artist}`,
+      genres: [s.vibe || 'Free Audio'],
+    };
+  });
+
+  return {
+    tracks,
+    totalReturned: tracks.length,
+    offset,
+    limit,
+    hasMore: offset + limit < songs.length,
+    sources: {
+      jamendoCount: 0,
+      audiusCount: tracks.length,
+    },
+  };
+}
+
+/* ============================================================================
+ * Browser Audio Resolution (used when /api/play is unavailable on Vercel)
+ * Priority: Direct audioUrl -> Audius Full Stream -> iTunes/Deezer Preview
+ * ========================================================================== */
+
+function isExpiringDeezerPreview(url: string): boolean {
+  return url.includes('dzcdn.net') && url.includes('hdnea=');
+}
+
+export async function resolvePlayInBrowser(params: {
+  title: string;
+  artist: string;
+  room?: string;
+  youtubeId?: string;
+  audioUrl?: string;
+  previewUrl?: string;
+  quality: AudioQualityMode;
+  excludeSources?: CachedUnifiedSourceKey[];
+}): Promise<CachedUnifiedPlayResponse | null> {
+  const excluded = new Set(params.excludeSources ?? []);
+  const bitrateKbps = params.quality === 'data-saver' ? 96 : 128;
+
+  // 1) Direct Audio URL (Audius / Free Library / direct MP3)
+  const directAudio = params.audioUrl?.trim();
+  if (
+    directAudio &&
+    directAudio.startsWith('http') &&
+    !excluded.has('audius') &&
+    !excluded.has('jamendo')
+  ) {
+    const isJamendo = directAudio.includes('jamendo.com');
+    return {
+      url: directAudio,
+      lightUrl: directAudio,
+      highUrl: directAudio,
+      bitrateKbps,
+      qualityTier: params.quality === 'high' ? 'high' : 'light',
+      source: isJamendo ? 'jamendo' : 'audius',
+      sourceLabel: isJamendo ? 'Jamendo Full Stream' : 'Audius Full Stream',
+      isPreview: false,
+      title: params.title,
+      artist: params.artist,
+      videoId: params.youtubeId,
+    };
+  }
+
+  // 2) Try matching full free Audius track by artist + title
+  if (!excluded.has('audius') && params.title && params.artist) {
+    const audiusHits = await searchAudiusInBrowser(`${params.artist} ${params.title}`, 5, 1300);
+    const targetTitle = params.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const targetArtist = params.artist.toLowerCase().split(/[,&]|feat/i)[0].replace(/[^a-z0-9]/g, '');
+    const exact = audiusHits.find((s) => {
+      const st = s.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const sa = s.artist.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return (
+        s.audio_url &&
+        targetTitle.length >= 3 &&
+        (st.includes(targetTitle) || targetTitle.includes(st)) &&
+        (!targetArtist || sa.includes(targetArtist) || targetArtist.includes(sa))
+      );
+    });
+    if (exact?.audio_url) {
+      return {
+        url: exact.audio_url,
+        lightUrl: exact.audio_url,
+        highUrl: exact.audio_url,
+        bitrateKbps,
+        qualityTier: params.quality === 'high' ? 'high' : 'light',
+        source: 'audius',
+        sourceLabel: 'Audius Full Stream',
+        isPreview: false,
+        title: params.title,
+        artist: params.artist,
+        videoId: params.youtubeId,
+        artworkUrl: exact.cover_url,
+        durationSec: exact.durationSec,
+      };
+    }
+  }
+
+  // 3) Preview stream (durable iTunes preview URL -> live iTunes lookup -> live Deezer JSONP lookup)
+  if (!excluded.has('preview')) {
+    const directPreview = params.previewUrl?.trim();
+    if (directPreview && directPreview.startsWith('http') && !isExpiringDeezerPreview(directPreview)) {
+      return {
+        url: directPreview,
+        lightUrl: directPreview,
+        highUrl: directPreview,
+        bitrateKbps,
+        qualityTier: 'light',
+        source: 'preview',
+        sourceLabel: 'Preview Stream (30s)',
+        isPreview: true,
+        title: params.title,
+        artist: params.artist,
+        videoId: params.youtubeId,
+        durationSec: 30,
+      };
+    }
+
+    const lookupQ = `${params.artist} ${params.title}`.trim();
+    if (lookupQ) {
+      const [itRes, dzRes] = await Promise.allSettled([
+        searchItunesInBrowser(lookupQ, 5, 1500),
+        searchDeezerInBrowser(lookupQ, 5, 1500),
+      ]);
+      const itHits = itRes.status === 'fulfilled' ? itRes.value : [];
+      const dzHits = dzRes.status === 'fulfilled' ? dzRes.value : [];
+      const bestWithPreview =
+        itHits.find((h) => Boolean(h.preview_url)) || dzHits.find((h) => Boolean(h.preview_url));
+      if (bestWithPreview?.preview_url) {
+        return {
+          url: bestWithPreview.preview_url,
+          lightUrl: bestWithPreview.preview_url,
+          highUrl: bestWithPreview.preview_url,
+          bitrateKbps,
+          qualityTier: 'light',
+          source: 'preview',
+          sourceLabel: 'Preview Stream (30s)',
+          isPreview: true,
+          title: params.title,
+          artist: params.artist,
+          videoId: params.youtubeId,
+          artworkUrl: bestWithPreview.cover_url,
+          durationSec: 30,
+        };
+      }
+    }
+  }
+
+  return null;
+}

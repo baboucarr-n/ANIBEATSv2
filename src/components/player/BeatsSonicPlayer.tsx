@@ -73,6 +73,7 @@ import {
   type CachedUnifiedPlayResponse,
   type CachedUnifiedSourceKey,
 } from '../../utils/beatsClientCache';
+import { fetchApiJsonIfAvailable } from '../../utils/browserMusicApi';
 import type {
   PodcastContinueItem,
   PodcastEpisodeItem,
@@ -1445,22 +1446,21 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
         if (!liveSongSnapshot || liveSongSnapshot.isFreeLibraryPocket) return;
         const failedIds = Array.from(failedYoutubeIdsRef.current).slice(-12);
         const playlistId = extractVaultPlaylistIdFromSongId(liveSongSnapshot.id);
-        void fetch('/api/beats/live/replace-dead', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            songId: liveSongSnapshot.id,
-            title: liveSongSnapshot.title,
-            artist: liveSongSnapshot.artist,
-            room: liveSongSnapshot.room,
-            playlistId,
-            failedYoutubeIds: failedIds,
-          }),
-        })
-          .then(async (res) => {
-            if (!res.ok) return null;
-            return (await res.json()) as { action?: string; song?: LiveBeatsSong };
-          })
+        void fetchApiJsonIfAvailable<{ action?: string; song?: LiveBeatsSong }>(
+          '/api/beats/live/replace-dead',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              songId: liveSongSnapshot.id,
+              title: liveSongSnapshot.title,
+              artist: liveSongSnapshot.artist,
+              room: liveSongSnapshot.room,
+              playlistId,
+              failedYoutubeIds: failedIds,
+            }),
+          }
+        )
           .then((payload) => {
             if (!payload?.song) return;
             const replacement = payload.song;
@@ -1482,13 +1482,13 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
         audioStallTimerRef.current = window.setTimeout(() => {
           const audio = mp3AudioRef.current;
           if (!audio) return;
+          const matchesUrl =
+            audio.src === expectedUrl ||
+            audio.currentSrc === expectedUrl ||
+            audio.src.includes(expectedUrl);
           const notAdvancing =
             audio.currentTime < 0.1 || (!audio.paused && audio.readyState < 2);
-          if (
-            !audio.paused &&
-            audio.src.includes(expectedUrl) &&
-            notAdvancing
-          ) {
+          if (!audio.paused && matchesUrl && notAdvancing) {
             failedAudioUrlsRef.current.add(expectedUrl);
             onStalled();
           }
@@ -1544,6 +1544,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           audio.volume = mutedRef.current ? 0 : volumeRef.current;
           if (audio.src !== fallbackPreview) {
             audio.src = fallbackPreview;
+            audio.load();
             audio.currentTime = 0;
           }
           setPositionMs(0);
@@ -1556,7 +1557,18 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
               handleAllSourcesFailed();
             }
           });
-          void audio.play().catch(() => {
+          void audio.play().catch((err: unknown) => {
+            const errName = err instanceof Error ? err.name : '';
+            if (errName === 'NotSupportedError') {
+              failedAudioUrlsRef.current.add(fallbackPreview);
+              if (fallbackAudio && !failedAudioUrlsRef.current.has(fallbackAudio)) {
+                fallbackAfterYoutubeRecovery(liveSongSnapshot, trackSnapshot);
+              } else {
+                handleAllSourcesFailed();
+              }
+              return;
+            }
+            setIsBuffering(false);
             setStatus('paused');
           });
           return;
@@ -1576,6 +1588,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           audio.volume = mutedRef.current ? 0 : volumeRef.current;
           if (audio.src !== fallbackAudio) {
             audio.src = fallbackAudio;
+            audio.load();
             audio.currentTime = 0;
           }
           setPositionMs(0);
@@ -1585,7 +1598,14 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           setDurationMs(durMs);
           setStatus('loading');
           startAudioStallTimer(fallbackAudio, handleAllSourcesFailed);
-          void audio.play().catch(() => {
+          void audio.play().catch((err: unknown) => {
+            const errName = err instanceof Error ? err.name : '';
+            if (errName === 'NotSupportedError') {
+              failedAudioUrlsRef.current.add(fallbackAudio);
+              handleAllSourcesFailed();
+              return;
+            }
+            setIsBuffering(false);
             setStatus('paused');
           });
           return;
@@ -1645,17 +1665,14 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           setStatus('loading');
           const excludeList = Array.from(failedYoutubeIdsRef.current).slice(-12).join(',');
           const expectedId = curLive.id;
-          void fetch(
-            `/api/beats/live/resolve-youtube?title=${encodeURIComponent(curLive.title)}&artist=${encodeURIComponent(curLive.artist)}&room=${encodeURIComponent(curLive.room)}&exclude=${encodeURIComponent(excludeList)}`
+          void fetchApiJsonIfAvailable<{
+            youtube_id?: string;
+            youtube_id_alts?: string[];
+            preview_url?: string;
+          }>(
+            `/api/beats/live/resolve-youtube?title=${encodeURIComponent(curLive.title)}&artist=${encodeURIComponent(curLive.artist)}&room=${encodeURIComponent(curLive.room)}&exclude=${encodeURIComponent(excludeList)}`,
+            { timeoutMs: 3500 }
           )
-            .then(async (res) => {
-              if (!res.ok) return null;
-              return (await res.json()) as {
-                youtube_id?: string;
-                youtube_id_alts?: string[];
-                preview_url?: string;
-              };
-            })
             .then((resolved) => {
               if (activeLiveSongRef.current?.id !== expectedId) return;
               const freshId = resolved?.youtube_id?.trim();
@@ -1965,6 +1982,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
         room?: string;
         vibe?: string;
         youtubeId?: string;
+        audioUrl?: string;
+        previewUrl?: string;
         songId?: string;
         playlistId?: string;
         durationMsHint?: number;
@@ -2179,6 +2198,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             room: params.room,
             vibe: params.vibe,
             youtubeId: params.youtubeId,
+            audioUrl: params.audioUrl,
+            previewUrl: params.previewUrl,
             songId: params.songId,
             playlistId: params.playlistId,
             quality: qualityPref,
@@ -2244,6 +2265,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           activeEl.volume = mutedRef.current ? 0 : volumeRef.current;
           if (!activeEl.src || !activeEl.src.endsWith(streamUrl)) {
             activeEl.src = streamUrl;
+            activeEl.load();
             activeEl.currentTime = 0;
           }
 
@@ -2252,11 +2274,16 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             startAudioStallTimer(streamUrl, () => {
               retryNextSourceOrFallback(resolved.source);
             });
-            void activeEl.play().catch(() => {
-              if (playRequestNonceRef.current === myNonce) {
-                setIsBuffering(false);
-                setStatus('paused');
+            void activeEl.play().catch((err: unknown) => {
+              if (playRequestNonceRef.current !== myNonce) return;
+              const errName = err instanceof Error ? err.name : '';
+              if (errName === 'NotSupportedError') {
+                failedAudioUrlsRef.current.add(streamUrl);
+                retryNextSourceOrFallback(resolved.source);
+                return;
               }
+              setIsBuffering(false);
+              setStatus('paused');
             });
           } else {
             activeEl.pause();
@@ -2500,6 +2527,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             artist: track.artist,
             room: track.roomKey,
             youtubeId: youtubeId || undefined,
+            audioUrl: audioUrl || undefined,
+            previewUrl: previewUrl || undefined,
             durationMsHint: track.durationMs ?? 0,
             autoPlay,
             onFallback: () => {
@@ -3002,6 +3031,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           room: song.room,
           vibe: song.vibe,
           youtubeId: youtubeId || undefined,
+          audioUrl: audioUrl || undefined,
+          previewUrl: previewUrl || undefined,
           songId: song.id,
           playlistId: extractVaultPlaylistIdFromSongId(song.id),
           durationMsHint: song.durationSec ? song.durationSec * 1000 : 0,
@@ -4682,6 +4713,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           room?: string;
           vibe?: string;
           youtubeId?: string;
+          audioUrl?: string;
+          previewUrl?: string;
           songId?: string;
           playlistId?: string;
           coverUrl?: string;
@@ -4695,6 +4728,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           room: item.room,
           vibe: item.vibe,
           youtubeId: item.youtubeId,
+          audioUrl: item.audioUrl,
+          previewUrl: item.previewUrl,
           songId: item.songId,
           playlistId: item.playlistId,
           quality: audioQualityRef.current,
@@ -4778,6 +4813,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
               room: nextSong.room,
               vibe: nextSong.vibe,
               youtubeId: nextSong.youtube_id,
+              audioUrl: nextSong.audio_url,
+              previewUrl: nextSong.preview_url,
               songId: nextSong.id,
               playlistId: extractVaultPlaylistIdFromSongId(nextSong.id),
               coverUrl: nextSong.cover_url,
@@ -4858,6 +4895,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             room: song.room,
             vibe: song.vibe,
             youtubeId: song.youtube_id,
+            audioUrl: song.audio_url,
+            previewUrl: song.preview_url,
             songId: song.id,
             playlistId: extractVaultPlaylistIdFromSongId(song.id),
             coverUrl: song.cover_url,
@@ -4900,6 +4939,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                 room: song.room,
                 vibe: song.vibe,
                 youtubeId: song.youtube_id,
+                audioUrl: song.audio_url,
+                previewUrl: song.preview_url,
                 songId: song.id,
                 playlistId: extractVaultPlaylistIdFromSongId(song.id),
                 coverUrl: song.cover_url,
@@ -6487,6 +6528,10 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                     vibe: liveSong?.vibe,
                     youtubeId:
                       (liveSong?.youtube_id || curatedTrack?.youtubeVideoId)?.trim() || undefined,
+                    audioUrl:
+                      (liveSong?.audio_url || curatedTrack?.mp3Url)?.trim() || undefined,
+                    previewUrl:
+                      (liveSong?.preview_url || curatedTrack?.previewUrl)?.trim() || undefined,
                     songId: liveSong?.id,
                     playlistId: extractVaultPlaylistIdFromSongId(liveSong?.id),
                     durationMsHint: liveSong?.durationSec

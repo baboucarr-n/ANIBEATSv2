@@ -222,6 +222,19 @@ import {
   setCachedVaultPlaylist,
   toThumbnailCoverUrl,
 } from '../utils/beatsClientCache';
+import {
+  VAULT_APPLE_CATEGORIES,
+  VAULT_SPOTIFY_CATEGORIES,
+  getLocalVaultPlaylistDetail,
+} from '../data/vaultData';
+import {
+  fetchApiJsonIfAvailable,
+  getLocalTrendingFallbackSongs,
+  getNewReleasesInBrowser,
+  getRoomSongsInBrowser,
+  getTrendingSongsInBrowser,
+  searchMusicInBrowser,
+} from '../utils/browserMusicApi';
 import { formatWeeklyListens, getArtistWeeklyStats } from '../utils/listenBrainzHelpers';
 import { useOnlineStatus } from '../utils/offlineMusicEngine';
 import { BeatsOfflineDownloadsRow } from './BeatsOfflineDownloadsRow';
@@ -740,23 +753,21 @@ export function BeatsUniverseSection() {
   const [requestedArtistId, setRequestedArtistId] = useState<string | null>(null);
   const [studyModeOpen, setStudyModeOpen] = useState(false);
 
-  // Live Trending & Room Feeds (20/page, hydrated synchronously from 24h browser cache)
+  // Live Trending & Room Feeds (20/page, hydrated synchronously from 24h browser cache or local fallback)
   const [trendingSongs, setTrendingSongs] = useState<LiveBeatsSong[]>(
-    () => getCachedLiveTrending(1)?.songs ?? []
+    () => getCachedLiveTrending(1)?.songs ?? getLocalTrendingFallbackSongs(20)
   );
   const [trendingPage, setTrendingPage] = useState(1);
   const [trendingTotalPages, setTrendingTotalPages] = useState(
-    () => Math.max(1, getCachedLiveTrending(1)?.totalPages || 1)
+    () => Math.max(1, getCachedLiveTrending(1)?.totalPages || 2)
   );
   const [trendingTotal, setTrendingTotal] = useState(
-    () => getCachedLiveTrending(1)?.total || 0
+    () => getCachedLiveTrending(1)?.total || 40
   );
   const [trendingUpdatedAt, setTrendingUpdatedAt] = useState<string | null>(
-    () => getCachedLiveTrending(1)?.updatedAt || null
+    () => getCachedLiveTrending(1)?.updatedAt || new Date().toISOString()
   );
-  const [trendingLoading, setTrendingLoading] = useState(
-    () => !(getCachedLiveTrending(1)?.songs?.length)
-  );
+  const [trendingLoading, setTrendingLoading] = useState(false);
   const [roomCoversByRoom, setRoomCoversByRoom] = useState<
     Partial<Record<BeatsRoomKey, string[]>>
   >(() => getCachedLiveTrending(1)?.roomCoversByRoom ?? {});
@@ -769,21 +780,21 @@ export function BeatsUniverseSection() {
   const [listenBrainzInsights, setListenBrainzInsights] =
     useState<ListenBrainzInsightsPayload | null>(null);
 
-  // THE VAULT (3-level hierarchy: hydrated synchronously from 24h browser cache)
+  // THE VAULT (3-level hierarchy: hydrated synchronously from 24h cache or bundled vaultData.ts)
   const [vaultPlatform, setVaultPlatform] = useState<VaultPlatform>('spotify');
   const [vaultSpotifyCategories, setVaultSpotifyCategories] = useState<VaultCategorySummary[]>(
-    () => getCachedVaultHome()?.spotifyCategories ?? []
+    () => {
+      const cached = getCachedVaultHome()?.spotifyCategories;
+      return cached?.length ? cached : VAULT_SPOTIFY_CATEGORIES;
+    }
   );
   const [vaultAppleCategories, setVaultAppleCategories] = useState<VaultCategorySummary[]>(
-    () => getCachedVaultHome()?.appleCategories ?? []
+    () => {
+      const cached = getCachedVaultHome()?.appleCategories;
+      return cached?.length ? cached : VAULT_APPLE_CATEGORIES;
+    }
   );
-  const [vaultLoading, setVaultLoading] = useState(
-    () =>
-      !(
-        getCachedVaultHome()?.spotifyCategories?.length ||
-        getCachedVaultHome()?.appleCategories?.length
-      )
-  );
+  const [vaultLoading, setVaultLoading] = useState(false);
   const [activeVaultCategoryId, setActiveVaultCategoryId] = useState<string | null>(null);
   const [activeVaultPlaylistSummary, setActiveVaultPlaylistSummary] =
     useState<VaultPlaylistSummary | null>(null);
@@ -1333,12 +1344,10 @@ export function BeatsUniverseSection() {
       const targetUser = (usernameOverride ?? beatsUsername).trim().slice(0, 32) || 'Baboucarr';
       setLeaderboardLoading(true);
       try {
-        const res = await fetch(
+        const data = await fetchApiJsonIfAvailable<BeatsLeaderboardResponse>(
           `/api/beats/leaderboard?username=${encodeURIComponent(targetUser)}`
         );
-        if (!res.ok) return;
-        const data = (await res.json()) as BeatsLeaderboardResponse;
-        setLeaderboardData(data);
+        if (data) setLeaderboardData(data);
       } catch {
         // non-blocking
       } finally {
@@ -1350,12 +1359,11 @@ export function BeatsUniverseSection() {
 
   const fetchRoomPops = useCallback(async () => {
     try {
-      const res = await fetch('/api/beats/room-pops');
-      if (!res.ok) return;
-      const data = (await res.json()) as {
+      const data = await fetchApiJsonIfAvailable<{
         events?: BeatsRoomPopEvent[];
         countsByKey?: Record<string, number>;
-      };
+      }>('/api/beats/room-pops');
+      if (!data) return;
       if (Array.isArray(data.events)) {
         setRoomPopEvents(data.events);
       }
@@ -1372,14 +1380,13 @@ export function BeatsUniverseSection() {
     void fetchRoomPops();
   }, [fetchBeatsLeaderboard, fetchRoomPops]);
 
-  // Fetch server-cached ListenBrainz 24h insights (frontend never calls ListenBrainz directly)
+  // Fetch server-cached ListenBrainz 24h insights when backend API is present
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/beats/listenbrainz/insights', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json()) as ListenBrainzInsightsPayload;
-      })
+    fetchApiJsonIfAvailable<ListenBrainzInsightsPayload>(
+      '/api/beats/listenbrainz/insights',
+      { signal: controller.signal }
+    )
       .then((data) => {
         if (data && !controller.signal.aborted) {
           setListenBrainzInsights(data);
@@ -1391,31 +1398,27 @@ export function BeatsUniverseSection() {
     return () => controller.abort();
   }, []);
 
-  // Fetch server-cached THE VAULT categories & playlist summaries (24h browser + 24h Redis cache)
+  // Optional background refresh of THE VAULT from server (bundled vaultData.ts is already loaded)
   useEffect(() => {
     const controller = new AbortController();
-    const cachedHome = getCachedVaultHome();
-    if (!cachedHome?.spotifyCategories?.length && !cachedHome?.appleCategories?.length) {
-      setVaultLoading(true);
-    }
-    fetch('/api/beats/vault', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json()) as VaultHomeResponse;
-      })
+    fetchApiJsonIfAvailable<VaultHomeResponse>('/api/beats/vault', {
+      signal: controller.signal,
+    })
       .then((data) => {
         if (!data || controller.signal.aborted) return;
         const spotifyCats = Array.isArray(data.spotifyCategories) ? data.spotifyCategories : [];
         const appleCats = Array.isArray(data.appleCategories) ? data.appleCategories : [];
-        setVaultSpotifyCategories(spotifyCats);
-        setVaultAppleCategories(appleCats);
-        setCachedVaultHome({ spotifyCategories: spotifyCats, appleCategories: appleCats });
+        if (spotifyCats.length > 0) setVaultSpotifyCategories(spotifyCats);
+        if (appleCats.length > 0) setVaultAppleCategories(appleCats);
+        if (spotifyCats.length > 0 || appleCats.length > 0) {
+          setCachedVaultHome({
+            spotifyCategories: spotifyCats.length > 0 ? spotifyCats : VAULT_SPOTIFY_CATEGORIES,
+            appleCategories: appleCats.length > 0 ? appleCats : VAULT_APPLE_CATEGORIES,
+          });
+        }
       })
       .catch(() => {
-        // non-blocking
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setVaultLoading(false);
+        // keep bundled vaultData.ts visible
       });
     return () => controller.abort();
   }, []);
@@ -1429,9 +1432,12 @@ export function BeatsUniverseSection() {
 
       const cachedInMem = vaultPlaylistTracksById[playlist.id];
       const cachedInStorage = cachedInMem?.length ? null : getCachedVaultPlaylist(playlist.id);
+      const localDetail =
+        cachedInMem?.length || cachedInStorage?.tracks?.length
+          ? null
+          : getLocalVaultPlaylistDetail(playlist.id);
 
       if (cachedInStorage?.tracks?.length) {
-        // 0ms instant open from 24h browser cache, then refresh silently in background
         setVaultPlaylistTracksById((prev) => ({
           ...prev,
           [playlist.id]: cachedInStorage.tracks,
@@ -1440,16 +1446,23 @@ export function BeatsUniverseSection() {
           setActiveVaultPlaylistSummary(cachedInStorage.playlist);
         }
         setVaultPlaylistLoadingId((cur) => (cur === playlist.id ? null : cur));
+      } else if (localDetail?.tracks?.length) {
+        // 0ms instant open directly from bundled vaultData.ts (works offline & on Vercel)
+        setVaultPlaylistTracksById((prev) => ({
+          ...prev,
+          [playlist.id]: localDetail.tracks,
+        }));
+        setActiveVaultPlaylistSummary(localDetail.playlist);
+        setVaultPlaylistLoadingId((cur) => (cur === playlist.id ? null : cur));
       } else if (!cachedInMem?.length) {
         setVaultPlaylistLoadingId(playlist.id);
       }
 
       try {
-        const res = await fetch(
+        const data = await fetchApiJsonIfAvailable<VaultPlaylistDetailResponse>(
           `/api/beats/vault/playlist/${encodeURIComponent(playlist.id)}`
         );
-        if (!res.ok) return;
-        const data = (await res.json()) as VaultPlaylistDetailResponse;
+        if (!data) return;
         if (Array.isArray(data.tracks) && data.tracks.length > 0) {
           setVaultPlaylistTracksById((prev) => ({
             ...prev,
@@ -1461,7 +1474,7 @@ export function BeatsUniverseSection() {
           setActiveVaultPlaylistSummary(data.playlist);
         }
       } catch {
-        // keep cached tracks visible
+        // keep bundled/cached tracks visible
       } finally {
         setVaultPlaylistLoadingId((cur) => (cur === playlist.id ? null : cur));
       }
@@ -2284,7 +2297,7 @@ export function BeatsUniverseSection() {
     );
   }, []);
 
-  // Fetch Live Lobby Trending (20/page, instant from 24h browser cache + background refresh)
+  // Fetch Live Lobby Trending (20/page, instant from cache/local + server or browser API refresh)
   useEffect(() => {
     const controller = new AbortController();
     const cachedPage = getCachedLiveTrending(trendingPage);
@@ -2297,28 +2310,32 @@ export function BeatsUniverseSection() {
         setRoomCoversByRoom(cachedPage.roomCoversByRoom);
       }
       setTrendingLoading(false);
-    } else {
+    } else if (trendingSongs.length === 0) {
       setTrendingLoading(true);
     }
 
-    fetch(`/api/beats/live/trending?page=${trendingPage}&limit=20`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json()) as LiveTrendingPageResponse;
-      })
-      .then((data) => {
-        if (!data || controller.signal.aborted) return;
+    fetchApiJsonIfAvailable<LiveTrendingPageResponse>(
+      `/api/beats/live/trending?page=${trendingPage}&limit=20`,
+      { signal: controller.signal }
+    )
+      .then(async (serverData) => {
+        if (controller.signal.aborted) return;
+        const data =
+          serverData && Array.isArray(serverData.songs) && serverData.songs.length > 0
+            ? serverData
+            : await getTrendingSongsInBrowser(trendingPage, 20);
+        if (controller.signal.aborted || !data) return;
         const songs = Array.isArray(data.songs) ? data.songs : [];
-        setTrendingSongs(songs);
-        setTrendingTotalPages(Math.max(1, data.totalPages || 1));
-        setTrendingTotal(data.total || 0);
-        setTrendingUpdatedAt(data.updatedAt || null);
-        if (data.roomCoversByRoom && typeof data.roomCoversByRoom === 'object') {
-          setRoomCoversByRoom(data.roomCoversByRoom);
+        if (songs.length > 0) {
+          setTrendingSongs(songs);
+          setTrendingTotalPages(Math.max(1, data.totalPages || 1));
+          setTrendingTotal(data.total || songs.length);
+          setTrendingUpdatedAt(data.updatedAt || new Date().toISOString());
+          if (data.roomCoversByRoom && typeof data.roomCoversByRoom === 'object') {
+            setRoomCoversByRoom(data.roomCoversByRoom);
+          }
+          setCachedLiveTrending(trendingPage, data);
         }
-        setCachedLiveTrending(trendingPage, data);
       })
       .catch(() => {
         // fallback gracefully to cache/curated content
@@ -2423,7 +2440,7 @@ export function BeatsUniverseSection() {
     setRoomLivePage(1);
   }, [activeRoom]);
 
-  // Fetch Live Room Trending (20/page, instant from 24h browser cache + background refresh)
+  // Fetch Live Room Trending (20/page, instant from cache + server or browser API fallback)
   useEffect(() => {
     if (centerView !== 'room') return;
     const controller = new AbortController();
@@ -2437,21 +2454,24 @@ export function BeatsUniverseSection() {
       setRoomLiveLoading(true);
     }
 
-    fetch(
+    fetchApiJsonIfAvailable<LivePaginatedSongsResponse>(
       `/api/beats/live/rooms/${encodeURIComponent(activeRoom)}?page=${roomLivePage}&limit=20`,
       { signal: controller.signal }
     )
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json()) as LivePaginatedSongsResponse;
-      })
-      .then((data) => {
-        if (!data || controller.signal.aborted) return;
+      .then(async (serverData) => {
+        if (controller.signal.aborted) return;
+        const data =
+          serverData && Array.isArray(serverData.songs) && serverData.songs.length > 0
+            ? serverData
+            : await getRoomSongsInBrowser(activeRoom, roomLivePage, 20);
+        if (controller.signal.aborted || !data) return;
         const songs = Array.isArray(data.songs) ? data.songs : [];
         setRoomLiveSongs(songs);
         setRoomLiveTotalPages(Math.max(1, data.totalPages || 1));
-        setRoomLiveTotal(data.total || 0);
-        setCachedLiveRoom(activeRoom, roomLivePage, data);
+        setRoomLiveTotal(data.total || songs.length);
+        if (songs.length > 0) {
+          setCachedLiveRoom(activeRoom, roomLivePage, data);
+        }
       })
       .catch(() => {
         // keep current cached/curated shelves visible
@@ -2462,14 +2482,14 @@ export function BeatsUniverseSection() {
     return () => controller.abort();
   }, [activeRoom, centerView, roomLivePage]);
 
-  // Server-side debounced live global search (<1s, YouTube Music + iTunes + Deezer, 24h cached)
+  // Debounced live global search (<1.8s, server API or CORS-safe iTunes + Deezer JSONP + Audius + Catalog)
   useEffect(() => {
     setSearchPage(1);
   }, [searchQuery]);
 
   useEffect(() => {
     const cleanQ = searchQuery.trim();
-    if (cleanQ.length < 3) {
+    if (cleanQ.length < 2) {
       setLiveSearchData(null);
       setLiveSearchLoading(false);
       return;
@@ -2486,19 +2506,20 @@ export function BeatsUniverseSection() {
     const controller = new AbortController();
     setLiveSearchLoading(true);
     const timer = window.setTimeout(() => {
-      fetch(
+      fetchApiJsonIfAvailable<LiveSearchResponse>(
         `/api/search?q=${encodeURIComponent(cleanQ)}&page=${searchPage}&limit=20`,
         { signal: controller.signal }
       )
-        .then(async (res) => {
-          if (!res.ok) return null;
-          return (await res.json()) as LiveSearchResponse;
-        })
-        .then((data) => {
-          if (!data || controller.signal.aborted) return;
+        .then(async (serverData) => {
+          if (controller.signal.aborted) return;
+          const data =
+            serverData && Array.isArray(serverData.songs)
+              ? serverData
+              : await searchMusicInBrowser(cleanQ, searchPage, 20);
+          if (controller.signal.aborted || !data) return;
           setLiveSearchData(data);
-          setCachedGlobalSearch(cleanQ, searchPage, data);
-          if (Array.isArray(data.songs) && data.songs.length > 0) {
+          if (data.songs.length > 0) {
+            setCachedGlobalSearch(cleanQ, searchPage, data);
             sonicPlayerRef.current?.preloadSongsBatch?.(data.songs.slice(0, 3));
           }
         })
@@ -2516,7 +2537,7 @@ export function BeatsUniverseSection() {
     };
   }, [searchPage, searchQuery]);
 
-  // Daily "NEW THIS WEEK — HUGE LIST" initial load (24h cached + fresh daily update)
+  // Daily "NEW THIS WEEK — HUGE LIST" initial load (24h cached + browser/server live update)
   useEffect(() => {
     const controller = new AbortController();
     const cachedPage1 = getCachedNewReleases(1);
@@ -2529,17 +2550,20 @@ export function BeatsUniverseSection() {
       setNewReleasesLoading(true);
     }
 
-    fetch('/api/beats/new-releases?page=1&limit=20', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return (await res.json()) as NewReleasesPageResponse;
-      })
-      .then((data) => {
+    fetchApiJsonIfAvailable<NewReleasesPageResponse>(
+      '/api/beats/new-releases?page=1&limit=20',
+      { signal: controller.signal }
+    )
+      .then(async (serverData) => {
+        if (controller.signal.aborted) return;
+        const data =
+          serverData && Array.isArray(serverData.songs) && serverData.songs.length > 0
+            ? serverData
+            : await getNewReleasesInBrowser(1, 20);
         if (!data || controller.signal.aborted) return;
         const incoming = Array.isArray(data.songs) ? data.songs : [];
         if (incoming.length > 0) {
           setNewReleasesSongs((prev) => {
-            // Preserve already-loaded extra pages if user already clicked Load More
             if (prev.length > 20) return prev;
             return incoming;
           });
@@ -2566,12 +2590,14 @@ export function BeatsUniverseSection() {
     try {
       let data = getCachedNewReleases(nextPage);
       if (!data?.songs?.length) {
-        const res = await fetch(`/api/beats/new-releases?page=${nextPage}&limit=20`);
-        if (res.ok) {
-          data = (await res.json()) as NewReleasesPageResponse;
-          if (data?.songs?.length) {
-            setCachedNewReleases(nextPage, data);
-          }
+        data = await fetchApiJsonIfAvailable<NewReleasesPageResponse>(
+          `/api/beats/new-releases?page=${nextPage}&limit=20`
+        );
+        if (!data?.songs?.length) {
+          data = await getNewReleasesInBrowser(nextPage, 20);
+        }
+        if (data?.songs?.length) {
+          setCachedNewReleases(nextPage, data);
         }
       }
       if (data?.songs?.length) {
@@ -2633,23 +2659,28 @@ export function BeatsUniverseSection() {
 
       setSearchResultsLoading(true);
       try {
-        const res = await fetch(
+        const serverData = await fetchApiJsonIfAvailable<LiveSearchResponse>(
           `/api/search?q=${encodeURIComponent(cleanQ)}&page=1&limit=20`
         );
-        if (res.ok) {
-          const data = (await res.json()) as LiveSearchResponse;
-          setSearchResultsSongs(Array.isArray(data.songs) ? data.songs : []);
-          setSearchResultsTotal(data.total || 0);
-          setSearchResultsHasMore(
-            typeof data.hasMore === 'boolean'
-              ? data.hasMore
-              : data.page < data.totalPages
-          );
-          setLiveSearchData(data);
+        const data =
+          serverData && Array.isArray(serverData.songs)
+            ? serverData
+            : await searchMusicInBrowser(cleanQ, 1, 20);
+        const songs = Array.isArray(data.songs) ? data.songs : [];
+        setSearchResultsSongs(songs);
+        setSearchResultsTotal(data.total || songs.length);
+        setSearchResultsHasMore(
+          typeof data.hasMore === 'boolean'
+            ? data.hasMore
+            : data.page < data.totalPages
+        );
+        setLiveSearchData(data);
+        if (songs.length > 0) {
           setCachedGlobalSearch(cleanQ, 1, data);
+          sonicPlayerRef.current?.preloadSongsBatch?.(songs.slice(0, 3));
         }
       } catch {
-        // non-blocking
+        setSearchResultsSongs([]);
       } finally {
         setSearchResultsLoading(false);
       }
@@ -2666,14 +2697,14 @@ export function BeatsUniverseSection() {
     try {
       let data = getCachedGlobalSearch(cleanQ, nextPage);
       if (!data?.songs?.length) {
-        const res = await fetch(
+        data = await fetchApiJsonIfAvailable<LiveSearchResponse>(
           `/api/search?q=${encodeURIComponent(cleanQ)}&page=${nextPage}&limit=20`
         );
-        if (res.ok) {
-          data = (await res.json()) as LiveSearchResponse;
-          if (data?.songs?.length) {
-            setCachedGlobalSearch(cleanQ, nextPage, data);
-          }
+        if (!data?.songs?.length) {
+          data = await searchMusicInBrowser(cleanQ, nextPage, 20);
+        }
+        if (data?.songs?.length) {
+          setCachedGlobalSearch(cleanQ, nextPage, data);
         }
       }
       if (data?.songs?.length) {
@@ -2715,7 +2746,10 @@ export function BeatsUniverseSection() {
       const batch = popQueueRef.current.splice(0, 25);
       const cleanName = beatsUsername.trim().slice(0, 32) || 'Baboucarr';
       try {
-        const res = await fetch('/api/beats/pop-batch', {
+        const data = await fetchApiJsonIfAvailable<{
+          events?: BeatsRoomPopEvent[];
+          countsByKey?: Record<string, number>;
+        }>('/api/beats/pop-batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           keepalive,
@@ -2724,11 +2758,7 @@ export function BeatsUniverseSection() {
             items: batch,
           }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          events?: BeatsRoomPopEvent[];
-          countsByKey?: Record<string, number>;
-        };
+        if (!data) return;
         if (Array.isArray(data.events)) {
           setRoomPopEvents(data.events);
         }
@@ -2827,7 +2857,10 @@ export function BeatsUniverseSection() {
         showPopToast('Un-POPPED', 'unpop');
 
         try {
-          const res = await fetch('/api/beats/unpop', {
+          const data = await fetchApiJsonIfAvailable<{
+            events?: BeatsRoomPopEvent[];
+            countsByKey?: Record<string, number>;
+          }>('/api/beats/unpop', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2835,11 +2868,7 @@ export function BeatsUniverseSection() {
               username: cleanName,
             }),
           });
-          if (res.ok) {
-            const data = (await res.json()) as {
-              events?: BeatsRoomPopEvent[];
-              countsByKey?: Record<string, number>;
-            };
+          if (data) {
             if (Array.isArray(data.events)) setRoomPopEvents(data.events);
             if (data.countsByKey && typeof data.countsByKey === 'object') {
               setRoomPopCounts(data.countsByKey);
@@ -2932,9 +2961,10 @@ export function BeatsUniverseSection() {
         return;
       }
       try {
-        const res = await fetch(`/api/beats/profile/${encodeURIComponent(cleanName)}`);
-        if (!res.ok) return;
-        const prof = (await res.json()) as BeatsUserRewardProfile;
+        const prof = await fetchApiJsonIfAvailable<BeatsUserRewardProfile>(
+          `/api/beats/profile/${encodeURIComponent(cleanName)}`
+        );
+        if (!prof) return;
         setInspectedUserProfile(prof);
         setProfileModalOpen(true);
       } catch {
@@ -3111,7 +3141,10 @@ export function BeatsUniverseSection() {
     async (type: 'listen' | 'video', targetId: string) => {
       const activeUser = beatsUsername.trim().slice(0, 32) || 'Baboucarr';
       try {
-        const res = await fetch('/api/beats/rewards/activity', {
+        const data = await fetchApiJsonIfAvailable<{
+          awarded?: boolean;
+          leaderboard?: BeatsLeaderboardResponse;
+        }>('/api/beats/rewards/activity', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3120,11 +3153,7 @@ export function BeatsUniverseSection() {
             targetId,
           }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          awarded?: boolean;
-          leaderboard?: BeatsLeaderboardResponse;
-        };
+        if (!data) return;
         if (data.leaderboard) {
           setLeaderboardData(data.leaderboard);
         } else if (data.awarded) {
@@ -4419,7 +4448,7 @@ export function BeatsUniverseSection() {
                   searchResults.tracks.length === 0 &&
                   searchResults.rooms.length === 0 ? (
                     <p className="px-2 py-5 text-xs text-zinc-400 text-center">
-                      No matching songs, artists, or rooms for &ldquo;{searchQuery}&rdquo;.
+                      No results, try another spelling
                     </p>
                   ) : (
                     <div className="space-y-4">

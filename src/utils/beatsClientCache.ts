@@ -9,6 +9,7 @@ import type {
   VaultCategorySummary,
   VaultPlaylistDetailResponse,
 } from '../types/beatsVault';
+import { fetchApiJsonIfAvailable, resolvePlayInBrowser } from './browserMusicApi';
 
 export type AudioQualityMode = 'auto' | 'data-saver' | 'high';
 
@@ -342,9 +343,11 @@ export function setCachedPlayResolution(
   payload: CachedUnifiedPlayResponse
 ): void {
   if (!songKey || !payload.url) return;
+  const isExpiringPreview =
+    payload.url.includes('dzcdn.net') && payload.url.includes('hdnea=');
   sessionPlayCache.set(songKey, payload);
-  // Store last 50 played songs in localStorage for 24h (preview-only for 15m)
-  const ttl = payload.isPreview ? 15 * 60 * 1000 : DAY_MS;
+  // Store last 50 played songs in localStorage for 24h (preview-only for 15m, expiring Deezer tokens 3m)
+  const ttl = isExpiringPreview ? 3 * 60 * 1000 : payload.isPreview ? 15 * 60 * 1000 : DAY_MS;
   writePlayedSongLru(songKey, payload, ttl);
 }
 
@@ -388,6 +391,8 @@ export function resolveUnifiedPlayWithSessionCache(params: {
   room?: string;
   vibe?: string;
   youtubeId?: string;
+  audioUrl?: string;
+  previewUrl?: string;
   songId?: string;
   playlistId?: string;
   quality: AudioQualityMode;
@@ -431,16 +436,51 @@ export function resolveUnifiedPlayWithSessionCache(params: {
     query.set('exclude', params.excludeSources.join(','));
   }
 
-  const promise = fetch(`/api/play?${query.toString()}`)
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const data = (await res.json()) as CachedUnifiedPlayResponse;
-      if (!data?.url) return null;
+  const excluded = new Set(params.excludeSources ?? []);
+
+  const promise = (async (): Promise<CachedUnifiedPlayResponse | null> => {
+    const apiData = await fetchApiJsonIfAvailable<CachedUnifiedPlayResponse>(
+      `/api/play?${query.toString()}`,
+      { timeoutMs: 4500 }
+    );
+    if (apiData?.url) {
       if (!hasExcludes) {
-        setCachedPlayResolution(songKey, data);
+        setCachedPlayResolution(songKey, apiData);
       }
-      return data;
-    })
+      return apiData;
+    }
+
+    // Static Vercel fallback (zero backend):
+    // 1) If track has a verified YouTube ID & no direct full MP3 audioUrl & YouTube hasn't failed,
+    //    let startUnifiedAudioStream trigger onFallback() -> full-length YouTube audio first!
+    // 2) For Search tracks (no youtubeId), Free Library/Audius tracks, or after YT failure,
+    //    resolve full Audius stream or iTunes/Deezer preview directly in browser.
+    const hasFullDirectAudio = Boolean(params.audioUrl?.trim());
+    const canTryYoutubeFull = Boolean(
+      params.youtubeId &&
+        !hasFullDirectAudio &&
+        !excluded.has('youtube-audio') &&
+        !params.preload
+    );
+    if (canTryYoutubeFull) {
+      return null;
+    }
+
+    const browserData = await resolvePlayInBrowser({
+      title: params.title,
+      artist: params.artist,
+      room: params.room,
+      youtubeId: params.youtubeId,
+      audioUrl: params.audioUrl,
+      previewUrl: params.previewUrl,
+      quality: params.quality,
+      excludeSources: params.excludeSources,
+    });
+    if (browserData?.url && !hasExcludes) {
+      setCachedPlayResolution(songKey, browserData);
+    }
+    return browserData;
+  })()
     .catch(() => null)
     .finally(() => {
       inFlightPlayMap.delete(flightKey);
@@ -452,6 +492,7 @@ export function resolveUnifiedPlayWithSessionCache(params: {
 
 export function warmAudioStreamRangeOnce(streamUrl: string): void {
   if (!streamUrl || warmedRangeUrls.has(streamUrl)) return;
+  if (!streamUrl.startsWith('/api/')) return;
   warmedRangeUrls.add(streamUrl);
   // Warm initial bytes so browser HTTP cache + server buffer are ready immediately
   void fetch(streamUrl, {
