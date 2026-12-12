@@ -582,11 +582,11 @@ export function BeatsBottomPlayerBar({
                   </p>
                   {isPodcast || isAudiobook ? null : isPreviewMode ? (
                     <span className="font-data text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#F5B041]/15 text-[#F5B041] border border-[#F5B041]/35 shrink-0">
-                      Preview - 30s
+                      PREVIEW - 30S
                     </span>
                   ) : isFullSongMode ? (
                     <span className="font-data text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
-                      FULL SONG
+                      FULL
                     </span>
                   ) : null}
                   {snapshot.fastStartActive && (

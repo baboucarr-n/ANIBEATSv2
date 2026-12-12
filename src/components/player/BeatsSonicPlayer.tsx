@@ -73,7 +73,7 @@ import {
   type CachedUnifiedPlayResponse,
   type CachedUnifiedSourceKey,
 } from '../../utils/beatsClientCache';
-import { fetchApiJsonIfAvailable } from '../../utils/browserMusicApi';
+import { fetchApiJsonIfAvailable, resolveYoutubeIdInBrowser } from '../../utils/browserMusicApi';
 import type {
   PodcastContinueItem,
   PodcastEpisodeItem,
@@ -560,6 +560,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
     const pendingAutoPlayRef = useRef(false);
     const loadingResetTimerRef = useRef<number | null>(null);
     const trackEndedHandledRef = useRef(false);
+    const handleNextRef = useRef<(autoSkip?: boolean) => void>(() => {});
 
     const activeTrackRef = useRef<SonicTrackItem | undefined>(activeTrack);
     activeTrackRef.current = activeTrack;
@@ -1515,18 +1516,15 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           loadingStartMsRef.current = null;
           setIsBuffering(false);
           setStatusPhaseMessage(null);
-          setPlaybackFailed(true);
-          setManualStatusMessage('Source unavailable, try another song');
+          setPlaybackFailed(false);
+          setManualStatusMessage('Trying full version...');
           reportDeadTrackAndReplace(liveSongSnapshot);
 
-          activeModeRef.current = 'anibeats';
-          setActiveMode('anibeats');
-          anibeatsSourceRef.current = 'none';
-          setAnibeatsSource('none');
-          setPositionMs(0);
-          setDurationMs(0);
-          setStatus('idle');
-          setAudioNotice('Source unavailable, try another song');
+          if (handleNextRef.current) {
+            handleNextRef.current(true);
+          } else {
+            setStatus('idle');
+          }
         };
 
         const audio = mp3AudioRef.current;
@@ -1974,6 +1972,64 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
     );
     startHiddenYoutubeAudioRef.current = startHiddenYoutubeAudio;
 
+    const autoSwitchPreviewToYoutubeFull = useCallback(() => {
+      const curLive = activeLiveSongRef.current;
+      const curTrack = activeTrackRef.current;
+      const songTitle = curLive?.title || curTrack?.title;
+      const songArtist = curLive?.artist || curTrack?.artist;
+      if (!songTitle) {
+        handleNextRef.current(true);
+        return;
+      }
+
+      setManualStatusMessage('Trying full version...');
+      const knownYt =
+        (curLive?.youtube_id &&
+        isValidYoutubeVideoId(curLive.youtube_id) &&
+        !failedYoutubeIdsRef.current.has(curLive.youtube_id.trim())
+          ? curLive.youtube_id.trim()
+          : undefined) ||
+        findClientCatalogYoutubeId(songTitle, songArtist || '');
+
+      if (knownYt && isValidYoutubeVideoId(knownYt) && !failedYoutubeIdsRef.current.has(knownYt)) {
+        const item = curLive
+          ? liveSongToSonicItem({ ...curLive, youtube_id: knownYt })
+          : (curTrack || EMPTY_ORB_TRACK);
+        startHiddenYoutubeAudio(item, knownYt, true, false, Boolean(curLive), 'anibeats');
+        return;
+      }
+
+      void resolveYoutubeIdInBrowser(
+        songTitle,
+        songArtist || '',
+        undefined,
+        Array.from(failedYoutubeIdsRef.current)
+      )
+        .then((res) => {
+          if (
+            res?.videoId &&
+            isValidYoutubeVideoId(res.videoId) &&
+            !failedYoutubeIdsRef.current.has(res.videoId)
+          ) {
+            const item = curLive
+              ? liveSongToSonicItem({
+                  ...curLive,
+                  youtube_id: res.videoId,
+                  youtube_id_alts: res.alts,
+                })
+              : (curTrack || EMPTY_ORB_TRACK);
+            startHiddenYoutubeAudio(item, res.videoId, true, false, Boolean(curLive), 'anibeats');
+          } else {
+            setManualStatusMessage('Trying full version...');
+            handleNextRef.current(true);
+          }
+        })
+        .catch(() => {
+          setManualStatusMessage('Trying full version...');
+          handleNextRef.current(true);
+        });
+    }, [startHiddenYoutubeAudio]);
+
     const startUnifiedAudioStream = useCallback(
       (params: {
         songKey: string;
@@ -2206,8 +2262,77 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             excludeSources: params.excludeSources,
           });
           if (playRequestNonceRef.current !== myNonce) return;
+          if (!resolved || !resolved.url) {
+            params.onFallback();
+            return;
+          }
+
+          // If resolved is YouTube Music full version, route directly to the unified YouTube audio engine!
+          if (
+            resolved.source === 'youtube-audio' ||
+            resolved.url.startsWith('yt://') ||
+            (resolved.videoId && !resolved.url.startsWith('http'))
+          ) {
+            const vid = (resolved.videoId || resolved.url.replace(/^yt:\/\//, '')).trim();
+            if (vid && isValidYoutubeVideoId(vid) && !failedYoutubeIdsRef.current.has(vid)) {
+              setResolvedSourceKey('youtube-audio');
+              setPlaybackSourceLabel('YouTube Music · FULL');
+              setActiveBitrateKbps(128);
+              setResolvedStreamUrl(`yt://${vid}`);
+              if (resolved.durationSec && resolved.durationSec > 0) {
+                setDurationMs(resolved.durationSec * 1000);
+              }
+
+              if (
+                params.preserveLiveSong &&
+                activeLiveSongRef.current &&
+                !activeLiveSongRef.current.youtube_id
+              ) {
+                const patched = {
+                  ...activeLiveSongRef.current,
+                  youtube_id: vid,
+                };
+                activeLiveSongRef.current = patched;
+                setActiveLiveSong(patched);
+              }
+
+              const sonicItem: SonicTrackItem =
+                params.preserveLiveSong && activeLiveSongRef.current
+                  ? liveSongToSonicItem({
+                      ...activeLiveSongRef.current,
+                      youtube_id: vid,
+                      youtube_id_alts: resolved.youtubeAlts ?? activeLiveSongRef.current.youtube_id_alts,
+                    })
+                  : {
+                      id: params.songId || params.songKey,
+                      title: params.title,
+                      artist: params.artist,
+                      collection: 'YouTube Music · FULL',
+                      roomKey: (params.room as BeatsRoomKey) || 'rnb',
+                      roomLabel: params.room || 'BEATS',
+                      platform: 'Spotify',
+                      youtubeVideoId: vid,
+                      artworkUrl: `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`,
+                      durationMs:
+                        (resolved.durationSec ? resolved.durationSec * 1000 : params.durationMsHint) ||
+                        210000,
+                      energyProfile: { bpm: 100, warmth: 0.7, depth: 0.8 },
+                    };
+
+              startHiddenYoutubeAudio(
+                sonicItem,
+                vid,
+                params.autoPlay,
+                false,
+                Boolean(params.preserveLiveSong),
+                activeModeRef.current === 'video' ? 'video' : 'anibeats'
+              );
+              return;
+            }
+          }
+
           const activeEl = getAudioElForSlot(targetDeckSlot);
-          if (!resolved || !resolved.url || !activeEl) {
+          if (!activeEl) {
             params.onFallback();
             return;
           }
@@ -2225,16 +2350,17 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             return;
           }
 
-          const srcKind = resolved.isPreview ? 'spotify-preview' : 'mp3';
+          const isPreview = Boolean(resolved.isPreview || resolved.source === 'preview');
+          const srcKind = isPreview ? 'spotify-preview' : 'mp3';
           anibeatsSourceRef.current = srcKind;
           setAnibeatsSource(srcKind);
           setResolvedStreamUrl(streamUrl);
           setResolvedSourceKey(resolved.source);
-          setPlaybackSourceLabel(resolved.sourceLabel);
+          setPlaybackSourceLabel(isPreview ? 'PREVIEW - 30S' : resolved.sourceLabel);
           setActiveBitrateKbps(bitrateKbps);
           if (resolved.durationSec && resolved.durationSec > 0) {
             setDurationMs(resolved.durationSec * 1000);
-          } else if (resolved.isPreview) {
+          } else if (isPreview) {
             setDurationMs(30000);
           }
 
@@ -4394,7 +4520,6 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
       syncMode,
     ]);
 
-    const handleNextRef = useRef(handleNextTrack);
     handleNextRef.current = handleNextTrack;
 
     const targetSpotifyUri = useMemo(
@@ -4910,7 +5035,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
     // Preload a batch of songs (lobby room starters or playlist top-3) with max 2 concurrent fetches
     const preloadSongsBatch = useCallback(
       (songs: LiveBeatsSong[]) => {
-        const candidates = songs.filter((s) => s && !s.isFreeLibraryPocket && s.title && s.artist).slice(0, 8);
+        const candidates = songs.filter((s) => s && !s.isFreeLibraryPocket && s.title && s.artist).slice(0, 2);
         if (candidates.length === 0) return;
 
         const hasActiveSession = Boolean(
@@ -6398,6 +6523,22 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                 Number.isFinite(audio.duration) && audio.duration > 0
                   ? audio.duration * 1000
                   : durationMs;
+              const isPreviewTrack =
+                anibeatsSourceRef.current === 'spotify-preview' ||
+                Boolean(currentUnifiedMetaRef.current?.res.isPreview);
+
+              if (
+                isPreviewTrack &&
+                audio.currentTime >= 29.5 &&
+                !trackEndedHandledRef.current &&
+                !activeAudiobookRef.current &&
+                !activePodcastEpisodeRef.current
+              ) {
+                trackEndedHandledRef.current = true;
+                autoSwitchPreviewToYoutubeFull();
+                return;
+              }
+
               if (
                 durMs > 10000 &&
                 curMs > 5000 &&
@@ -6445,6 +6586,22 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                 }
                 return;
               }
+
+              const isPreviewTrack =
+                anibeatsSourceRef.current === 'spotify-preview' ||
+                Boolean(currentUnifiedMetaRef.current?.res.isPreview);
+
+              if (
+                isPreviewTrack &&
+                !activeAudiobookRef.current &&
+                !activePodcastEpisodeRef.current &&
+                (activeLiveSongRef.current || activeTrackRef.current)
+              ) {
+                trackEndedHandledRef.current = true;
+                autoSwitchPreviewToYoutubeFull();
+                return;
+              }
+
               if (trackEndedHandledRef.current) return;
               trackEndedHandledRef.current = true;
               if (repeatModeRef.current === 'track') {

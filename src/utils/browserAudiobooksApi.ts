@@ -480,7 +480,7 @@ export async function fetchAudiobookHomeInBrowser(
   }
 
   const lvParams: Record<string, string | number> = {
-    limit: 30,
+    limit: 100,
     extended: 1,
   };
   if (cleanLang !== 'All') {

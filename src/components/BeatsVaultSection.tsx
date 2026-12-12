@@ -17,6 +17,7 @@ import type {
   VaultPlaylistSummary,
 } from '../types/beatsVault';
 import { toThumbnailCoverUrl } from '../utils/beatsClientCache';
+import { getSongPlaybackBadge } from '../utils/browserMusicApi';
 import { offlineMusicManager } from '../utils/offlineMusicEngine';
 import type { CuratedTrackPopInput } from './ElsewhereRoomSubsection';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
@@ -398,7 +399,27 @@ export function BeatsVaultPlaylistView({
 }: BeatsVaultPlaylistViewProps) {
   const [openMenuTrackId, setOpenMenuTrackId] = useState<string | null>(null);
   const [copiedTrackId, setCopiedTrackId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(12);
+  const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [playlist.id]);
+
+  useEffect(() => {
+    if (!scrollSentinelRef.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(tracks.length, prev + 12));
+        }
+      },
+      { rootMargin: '350px' }
+    );
+    observer.observe(scrollSentinelRef.current);
+    return () => observer.disconnect();
+  }, [tracks.length]);
 
   useEffect(() => {
     if (!openMenuTrackId) return;
@@ -519,13 +540,14 @@ export function BeatsVaultPlaylistView({
         </div>
       ) : (
         <div ref={menuContainerRef} className="space-y-1">
-          {tracks.map((track, idx) => {
+          {tracks.slice(0, visibleCount).map((track, idx) => {
             const isActive = activeLiveSongId === track.id;
             const isPlayingThis = isActive && isPlaying;
             const isSaved = favoriteIds.includes(track.id);
             const isMenuOpen = openMenuTrackId === track.id;
             const popCount = popCounts[track.id] ?? 0;
             const isPopped = Boolean(poppedSongIds?.has(track.id));
+            const playbackBadge = getSongPlaybackBadge(track);
 
             return (
               <div
@@ -598,9 +620,20 @@ export function BeatsVaultPlaylistView({
                     >
                       {track.title}
                     </p>
-                    <p className="text-xs sm:text-[13px] text-zinc-400 truncate">
-                      {track.artist}
-                    </p>
+                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                      <span
+                        className={`font-data text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ${
+                          playbackBadge === 'FULL'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-[#F5B041]/15 text-[#F5B041] border-[#F5B041]/35'
+                        }`}
+                      >
+                        {playbackBadge === 'FULL' ? 'FULL' : 'PREVIEW'}
+                      </span>
+                      <p className="text-xs sm:text-[13px] text-zinc-400 truncate">
+                        {track.artist}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
