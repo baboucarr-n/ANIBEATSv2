@@ -452,26 +452,29 @@ async function fetchPipedSearchRaw(
   signal?: AbortSignal,
   timeoutMs = 2100
 ): Promise<PipedSearchItem[]> {
-  for (const host of PIPED_SEARCH_HOSTS) {
-    if (signal?.aborted) return [];
+  if (signal?.aborted) return [];
+  const attempts = PIPED_SEARCH_HOSTS.map(async (host) => {
     const { signal: reqSignal, cleanup } = combineAbortAndTimeout(timeoutMs, signal);
     try {
       const res = await fetch(
         `${host}/search?q=${encodeURIComponent(query)}&filter=${filter}`,
         { signal: reqSignal }
       );
-      if (!res.ok) continue;
+      if (!res.ok) throw new Error('piped_non_ok');
       const json = (await res.json()) as { items?: PipedSearchItem[] };
       if (Array.isArray(json.items) && json.items.length > 0) {
         return json.items;
       }
-    } catch {
-      // try next piped instance
+      throw new Error('piped_empty');
     } finally {
       cleanup();
     }
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    return [];
   }
-  return [];
 }
 
 export async function searchPipedYoutubeInBrowser(
@@ -1465,6 +1468,8 @@ export async function resolvePlayInBrowser(params: {
   }
 
   // a2) Exact full-length free track match on Audius
+  const targetTitle = params.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targetArtist = params.artist.toLowerCase().split(/[,&]|feat/i)[0].replace(/[^a-z0-9]/g, '');
   if (!excluded.has('audius') && params.title && params.artist) {
     const audiusHits = await searchAudiusInBrowser(
       `${params.artist} ${params.title}`,
@@ -1472,8 +1477,6 @@ export async function resolvePlayInBrowser(params: {
       1300,
       params.signal
     );
-    const targetTitle = params.title.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const targetArtist = params.artist.toLowerCase().split(/[,&]|feat/i)[0].replace(/[^a-z0-9]/g, '');
     const exact = audiusHits.find((s) => {
       const st = s.title.toLowerCase().replace(/[^a-z0-9]/g, '');
       const sa = s.artist.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1499,6 +1502,96 @@ export async function resolvePlayInBrowser(params: {
         videoId: params.youtubeId,
         artworkUrl: exact.cover_url,
         durationSec: exact.durationSec,
+      };
+    }
+  }
+
+  // a3) Exact full-length Creative Commons track match on Jamendo (via VITE_JAMENDO_CLIENT_ID or /api/jamendo/search)
+  if (!excluded.has('jamendo') && params.title && params.artist && targetTitle.length >= 3) {
+    const env = (import.meta as { env?: Record<string, string | undefined> }).env;
+    const viteJamendoId = env?.VITE_JAMENDO_CLIENT_ID?.trim();
+    const qText = `${params.artist} ${params.title}`.trim();
+    let jamTracks: JamendoTrack[] = [];
+
+    if (viteJamendoId) {
+      const { signal: jamSignal, cleanup } = combineAbortAndTimeout(1400, params.signal);
+      try {
+        const jamUrl = `https://api.jamendo.com/v3.0/tracks/?client_id=${encodeURIComponent(
+          viteJamendoId
+        )}&format=json&limit=5&audioformat=mp32&search=${encodeURIComponent(qText)}`;
+        const res = await fetch(jamUrl, { signal: jamSignal });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            results?: Array<{
+              id?: string;
+              name?: string;
+              artist_name?: string;
+              duration?: number;
+              audio?: string;
+              image?: string;
+            }>;
+          };
+          jamTracks = (json.results ?? []).map((r) => ({
+            id: String(r.id ?? ''),
+            source: 'jamendo',
+            sourceTrackId: String(r.id ?? ''),
+            title: String(r.name ?? ''),
+            artistId: '',
+            artistName: String(r.artist_name ?? ''),
+            albumName: '',
+            albumId: '',
+            durationSec: Number(r.duration) || 180,
+            releasedate: '',
+            imageUrl: String(r.image ?? ''),
+            audioUrl: String(r.audio ?? ''),
+            downloadUrl: String(r.audio ?? ''),
+            downloadAllowed: true,
+            shareUrl: '',
+            licenseUrl: '',
+            licenseLabel: 'Jamendo CC',
+            artistCredit: `Music by ${r.artist_name ?? params.artist}`,
+            genres: [],
+          }));
+        }
+      } catch {
+        // optional browser Jamendo search skipped on failure
+      } finally {
+        cleanup();
+      }
+    } else if (!isBackendApiUnavailable()) {
+      const apiJam = await fetchApiJsonIfAvailable<JamendoSearchResponse>(
+        `/api/jamendo/search?q=${encodeURIComponent(qText)}&limit=5`,
+        { signal: params.signal, timeoutMs: 1400 }
+      );
+      if (Array.isArray(apiJam?.tracks)) {
+        jamTracks = apiJam.tracks;
+      }
+    }
+
+    const jamExact = jamTracks.find((t) => {
+      const jt = (t.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const ja = (t.artistName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      return (
+        Boolean(t.audioUrl) &&
+        (jt.includes(targetTitle) || targetTitle.includes(jt)) &&
+        (!targetArtist || ja.includes(targetArtist) || targetArtist.includes(ja))
+      );
+    });
+    if (jamExact?.audioUrl) {
+      return {
+        url: jamExact.audioUrl,
+        lightUrl: jamExact.audioUrl,
+        highUrl: jamExact.audioUrl,
+        bitrateKbps,
+        qualityTier: params.quality === 'high' ? 'high' : 'light',
+        source: 'jamendo',
+        sourceLabel: 'Jamendo Full · FULL',
+        isPreview: false,
+        title: params.title,
+        artist: params.artist,
+        videoId: params.youtubeId,
+        artworkUrl: jamExact.imageUrl || undefined,
+        durationSec: jamExact.durationSec,
       };
     }
   }

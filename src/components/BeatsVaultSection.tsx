@@ -408,7 +408,9 @@ export function BeatsVaultPlaylistView({
   }, [playlist.id]);
 
   useEffect(() => {
-    if (!scrollSentinelRef.current) return;
+    if (loadingTracks || visibleCount >= tracks.length) return;
+    const node = scrollSentinelRef.current;
+    if (!node) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -417,9 +419,9 @@ export function BeatsVaultPlaylistView({
       },
       { rootMargin: '350px' }
     );
-    observer.observe(scrollSentinelRef.current);
+    observer.observe(node);
     return () => observer.disconnect();
-  }, [tracks.length]);
+  }, [tracks.length, loadingTracks, visibleCount]);
 
   useEffect(() => {
     if (!openMenuTrackId) return;
@@ -584,7 +586,7 @@ export function BeatsVaultPlaylistView({
                         alt={`${track.title} by ${track.artist}`}
                         width={48}
                         height={48}
-                        loading={idx < 8 ? 'eager' : 'lazy'}
+                        loading="lazy"
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onError={(e) => {
@@ -781,6 +783,9 @@ export function BeatsVaultPlaylistView({
               </div>
             );
           })}
+          {visibleCount < tracks.length && (
+            <div ref={scrollSentinelRef} aria-hidden="true" className="h-4 w-full" />
+          )}
         </div>
       )}
     </section>
