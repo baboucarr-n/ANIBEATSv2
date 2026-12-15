@@ -9,7 +9,7 @@ import type {
   VaultCategorySummary,
   VaultPlaylistDetailResponse,
 } from '../types/beatsVault';
-import { fetchApiJsonIfAvailable, resolvePlayInBrowser } from './browserMusicApi';
+import { resolvePlayInBrowser } from './browserMusicApi';
 
 export type AudioQualityMode = 'auto' | 'data-saver' | 'high';
 
@@ -338,13 +338,13 @@ export function getCachedPlayResolution(
 
   const list = readPlayedSongsList();
   const hit = list.find((item) => item.songKey === songKey);
-  if (hit && hit.data?.url) {
+  if (hit && hit.data?.url && !hit.data.url.startsWith('/api/')) {
     sessionPlayCache.set(songKey, hit.data);
     return hit.data;
   }
 
   const legacy = readEnvelope<CachedUnifiedPlayResponse>(`play:${songKey}`);
-  if (legacy && legacy.url) {
+  if (legacy && legacy.url && !legacy.url.startsWith('/api/')) {
     sessionPlayCache.set(songKey, legacy);
     return legacy;
   }
@@ -375,22 +375,16 @@ export function adjustStreamUrlForQuality(
       isHigh: true,
     };
   }
-  let light = resolved.lightUrl || resolved.url;
-  let bitrate =
-    resolved.qualityTier === 'high'
-      ? 128
-      : resolved.bitrateKbps && resolved.bitrateKbps <= 128
-        ? resolved.bitrateKbps
-        : 96;
+  const light = resolved.lightUrl || resolved.url;
+  const bitrate =
+    mode === 'data-saver'
+      ? 96
+      : resolved.qualityTier === 'high'
+        ? 128
+        : resolved.bitrateKbps && resolved.bitrateKbps <= 128
+          ? resolved.bitrateKbps
+          : 96;
 
-  if (mode === 'data-saver' && light.startsWith('/api/play/stream')) {
-    if (light.includes('q=light')) {
-      light = light.replace('q=light', 'q=96');
-    } else if (!light.includes('q=')) {
-      light = `${light}&q=96`;
-    }
-    bitrate = 96;
-  }
   return {
     streamUrl: light,
     bitrateKbps: bitrate,
@@ -450,19 +444,8 @@ export function resolveUnifiedPlayWithSessionCache(params: {
   }
 
   const promise = (async (): Promise<CachedUnifiedPlayResponse | null> => {
-    const apiData = await fetchApiJsonIfAvailable<CachedUnifiedPlayResponse>(
-      `/api/play?${query.toString()}`,
-      { timeoutMs: 4500 }
-    );
-    if (apiData?.url) {
-      if (!hasExcludes) {
-        setCachedPlayResolution(songKey, apiData);
-      }
-      return apiData;
-    }
-
-    // Browser playback priority (zero backend / Vercel):
-    // 1) Audius / Jamendo full free stream -> 2) YouTube Music full audio -> 3) 30s Preview fallback
+    // 100% Pure Browser playback priority (zero backend / Vercel):
+    // 1) Audius -> 2) Jamendo (VITE_JAMENDO_CLIENT_ID) -> 3) YouTube Music full audio -> 4) 30s Preview fallback
     const browserData = await resolvePlayInBrowser({
       title: params.title,
       artist: params.artist,
@@ -490,12 +473,8 @@ export function resolveUnifiedPlayWithSessionCache(params: {
 
 export function warmAudioStreamRangeOnce(streamUrl: string): void {
   if (!streamUrl || warmedRangeUrls.has(streamUrl)) return;
-  if (!streamUrl.startsWith('/api/')) return;
+  if (!streamUrl.startsWith('http')) return;
   warmedRangeUrls.add(streamUrl);
-  // Warm initial bytes so browser HTTP cache + server buffer are ready immediately
-  void fetch(streamUrl, {
-    headers: { Range: 'bytes=0-32767' },
-  }).catch(() => {});
 }
 
 export function extractVaultPlaylistId(songId?: string): string | undefined {

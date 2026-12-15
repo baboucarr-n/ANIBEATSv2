@@ -630,7 +630,7 @@ export function BeatsVaultPlaylistView({
                             : 'bg-[#F5B041]/15 text-[#F5B041] border-[#F5B041]/35'
                         }`}
                       >
-                        {playbackBadge === 'FULL' ? 'FULL' : 'PREVIEW'}
+                        {playbackBadge === 'FULL' ? 'FULL' : 'PREVIEW - 30S'}
                       </span>
                       <p className="text-xs sm:text-[13px] text-zinc-400 truncate">
                         {track.artist}

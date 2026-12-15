@@ -93,9 +93,14 @@ export async function downloadJamendoMp3Track(target: JamendoDownloadTarget): Pr
   const candidates: Array<{ url: string; credentials?: RequestCredentials }> = [];
 
   if (isAudius) {
+    if (target.downloadUrl && target.downloadUrl.startsWith('http')) {
+      candidates.push({ url: target.downloadUrl });
+    }
+    if (target.audioUrl && target.audioUrl.startsWith('http') && target.audioUrl !== target.downloadUrl) {
+      candidates.push({ url: target.audioUrl });
+    }
     candidates.push({
-      url: `/api/audius/stream/${encodeURIComponent(rawAudiusId)}?download=1`,
-      credentials: 'include',
+      url: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(rawAudiusId)}/stream?app_name=ANIBEATS`,
     });
   } else {
     const directAudiodownload = isDirectJamendoMediaUrl(target.downloadUrl)
@@ -107,11 +112,6 @@ export async function downloadJamendoMp3Track(target: JamendoDownloadTarget): Pr
     if (isDirectJamendoMediaUrl(target.audioUrl) && target.audioUrl !== directAudiodownload) {
       candidates.push({ url: target.audioUrl });
     }
-
-    candidates.push({
-      url: `/api/jamendo/download/${encodeURIComponent(id)}`,
-      credentials: 'include',
-    });
   }
 
   let mp3Buffer: ArrayBuffer | null = null;

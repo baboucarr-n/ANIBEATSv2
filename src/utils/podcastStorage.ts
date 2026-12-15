@@ -15,6 +15,7 @@ import {
   offlineMusicManager,
   resolveOfflinePodcastBlobUrl,
 } from './offlineMusicEngine';
+import { resolvePodcastPlayInBrowser } from './browserPodcastsApi';
 
 export type PodcastPlaybackRate = 1 | 1.5 | 2;
 export const PODCAST_PLAYBACK_RATES: PodcastPlaybackRate[] = [1, 1.5, 2];
@@ -78,60 +79,29 @@ export async function resolvePodcastPlayUrl(
     if (existingFlight) return existingFlight;
   }
 
-  const params = new URLSearchParams({
-    episodeId: episode.id,
-    podcastId: episode.podcastId || 'pod-rss',
-  });
-  if (episode.feedUrl) params.set('feedUrl', episode.feedUrl);
-  if (episode.audioUrl) params.set('audioUrl', episode.audioUrl);
-  if (episode.title) params.set('episodeTitle', episode.title);
-  if (episode.podcastTitle) params.set('podcastTitle', episode.podcastTitle);
-  if (episode.podcastId?.startsWith('pi-')) {
-    const piId = episode.podcastId.slice(3);
-    if (/^\d+$/.test(piId)) params.set('podcastIndexId', piId);
-  }
-  if (forceRefresh) params.set('refresh', '1');
-
   const request = (async () => {
     try {
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 14000);
-      try {
-        const res = await fetch(`/api/podcasts/play?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        if (!res.ok) return null;
-        const data = (await res.json()) as Partial<ResolvedPodcastPlayUrl>;
-        if (
-          !data?.ok ||
-          !data.audioUrl ||
-          !data.lightStreamUrl ||
-          !data.highStreamUrl ||
-          isLikelyHtmlAudioUrl(data.audioUrl)
-        ) {
-          return null;
-        }
-        const normalized: ResolvedPodcastPlayUrl = {
-          ok: true,
-          episodeId: data.episodeId || episode.id,
-          podcastId: data.podcastId || episode.podcastId,
-          audioUrl: data.audioUrl,
-          lightStreamUrl: data.lightStreamUrl,
-          highStreamUrl: data.highStreamUrl,
-          source: data.source || 'rss',
-          sourceLabel: 'Playing via RSS',
-          durationSec: data.durationSec || episode.durationSec || 0,
-          contentType: data.contentType,
-          cached: Boolean(data.cached),
-        };
-        resolvedPlayMemoryCache.set(cacheKey, {
-          expiresAt: Date.now() + CACHE_TTL_MS,
-          payload: normalized,
-        });
-        return normalized;
-      } finally {
-        window.clearTimeout(timer);
+      const resolved = await resolvePodcastPlayInBrowser(episode, forceRefresh);
+      if (!resolved?.audioUrl || isLikelyHtmlAudioUrl(resolved.audioUrl)) {
+        return null;
       }
+      const normalized: ResolvedPodcastPlayUrl = {
+        ok: true,
+        episodeId: resolved.episodeId || episode.id,
+        podcastId: resolved.podcastId || episode.podcastId,
+        audioUrl: resolved.audioUrl,
+        lightStreamUrl: resolved.lightStreamUrl || resolved.audioUrl,
+        highStreamUrl: resolved.highStreamUrl || resolved.audioUrl,
+        source: resolved.source || 'rss',
+        sourceLabel: 'Playing via RSS',
+        durationSec: resolved.durationSec || episode.durationSec || 0,
+        cached: Boolean(resolved.cached),
+      };
+      resolvedPlayMemoryCache.set(cacheKey, {
+        expiresAt: Date.now() + CACHE_TTL_MS,
+        payload: normalized,
+      });
+      return normalized;
     } catch {
       return null;
     } finally {
@@ -495,18 +465,17 @@ export function mergePodcastUserSyncPayload(
   };
 }
 
+const KEY_CLIPS = 'anibeats:podcasts:clips:v1';
+
 export async function fetchPodcastUserSync(
   username: string
 ): Promise<PodcastUserSyncPayload | null> {
-  try {
-    const res = await fetch(
-      `/api/podcasts/sync?username=${encodeURIComponent(username || 'Baboucarr')}`
-    );
-    if (!res.ok) return null;
-    return (await res.json()) as PodcastUserSyncPayload;
-  } catch {
-    return null;
-  }
+  return {
+    username: username || 'Baboucarr',
+    followedPodcasts: getLocalFollowedPodcasts(),
+    continueListening: getLocalContinueListening(),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function syncPodcastFollowRemote(
@@ -514,34 +483,26 @@ export async function syncPodcastFollowRemote(
   podcast: PodcastShowSummary,
   follow: boolean
 ): Promise<PodcastUserSyncPayload | null> {
-  try {
-    const res = await fetch('/api/podcasts/follow', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, podcast, follow }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as PodcastUserSyncPayload;
-  } catch {
-    return null;
-  }
+  const current = getLocalFollowedPodcasts();
+  const next = follow
+    ? [podcast, ...current.filter((p) => p.id !== podcast.id && p.feedUrl !== podcast.feedUrl)]
+    : current.filter((p) => p.id !== podcast.id && (!podcast.feedUrl || p.feedUrl !== podcast.feedUrl));
+  setLocalFollowedPodcasts(next);
+  return {
+    username: username || 'Baboucarr',
+    followedPodcasts: next,
+    continueListening: getLocalContinueListening(),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function syncPodcastProgressRemote(
-  username: string,
+  _username: string,
   episode: PodcastEpisodeItem,
   positionSec: number,
   durationSec: number
 ): Promise<void> {
-  try {
-    await fetch('/api/podcasts/progress', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, episode, positionSec, durationSec }),
-    });
-  } catch {
-    // ignore network blip cleanly; local progress already persisted
-  }
+  saveLocalEpisodeProgress(episode, positionSec, durationSec);
 }
 
 export async function createPodcastClipRemote(params: {
@@ -550,36 +511,34 @@ export async function createPodcastClipRemote(params: {
   startSec: number;
   endSec?: number;
 }): Promise<PodcastClipItem | null> {
-  try {
-    const res = await fetch('/api/podcasts/clips', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: params.username,
-        episode: params.episode,
-        startSec: Math.max(0, Math.floor(params.startSec)),
-        endSec: Math.floor(params.endSec ?? params.startSec + 30),
-      }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { clip?: PodcastClipItem };
-    return data.clip ?? null;
-  } catch {
-    return null;
-  }
+  const startSec = Math.max(0, Math.floor(params.startSec));
+  const endSec = Math.floor(params.endSec ?? params.startSec + 30);
+  const clip: PodcastClipItem = {
+    id: `clip-${Date.now().toString(36)}`,
+    episodeId: params.episode.id,
+    podcastId: params.episode.podcastId,
+    podcastTitle: params.episode.podcastTitle,
+    podcastAuthor: params.episode.podcastAuthor,
+    episodeTitle: params.episode.title,
+    artworkUrl: params.episode.artworkUrl || params.episode.podcastArtworkUrl || '',
+    audioUrl: params.episode.audioUrl,
+    feedUrl: params.episode.feedUrl,
+    startSec,
+    endSec,
+    createdBy: params.username || 'Baboucarr',
+    createdAt: new Date().toISOString(),
+  };
+  const existing = safeReadJson<Record<string, PodcastClipItem>>(KEY_CLIPS) ?? {};
+  existing[clip.id] = clip;
+  safeWriteJson(KEY_CLIPS, existing);
+  return clip;
 }
 
 export async function fetchPodcastClipById(
   clipId: string
 ): Promise<PodcastClipItem | null> {
-  try {
-    const res = await fetch(`/api/podcasts/clips/${encodeURIComponent(clipId)}`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { clip?: PodcastClipItem };
-    return data.clip ?? null;
-  } catch {
-    return null;
-  }
+  const existing = safeReadJson<Record<string, PodcastClipItem>>(KEY_CLIPS) ?? {};
+  return existing[clipId] ?? null;
 }
 
 export function formatPodcastTimestamp(totalSec: number): string {

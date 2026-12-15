@@ -15,10 +15,6 @@ import {
   type WantToReadItem,
 } from '../types/audiobooks';
 import {
-  fetchApiJsonIfAvailable,
-  isBackendApiUnavailable,
-} from './browserMusicApi';
-import {
   fetchAudiobookCategoryInBrowser,
   fetchAudiobookDetailInBrowser,
   fetchAudiobookHomeInBrowser,
@@ -48,12 +44,7 @@ export function formatAudiobookTimestamp(totalSec: number): string {
 
 export function buildAudiobookStreamProxyUrl(rawArchiveUrl: string): string {
   const clean = String(rawArchiveUrl ?? '').trim();
-  if (!clean) return '';
-  // On static Vercel (no /api/* server), stream Archive MP3 directly in <audio>
-  if (isBackendApiUnavailable()) {
-    return clean;
-  }
-  return `/api/audiobooks/stream?url=${encodeURIComponent(clean)}`;
+  return clean;
 }
 
 export function loadSavedAudiobookLanguage(): string {
@@ -319,24 +310,14 @@ export function toggleLocalSummaryIdeaRead(
 export async function fetchAudiobookSyncRemote(
   username: string
 ): Promise<AudiobookUserSyncPayload | null> {
-  const data = await fetchApiJsonIfAvailable<{ sync?: AudiobookUserSyncPayload }>(
-    `/api/audiobooks/sync?username=${encodeURIComponent(username || 'guest')}`
-  );
-  return data?.sync ?? null;
+  return loadLocalAudiobookSync(username);
 }
 
 export async function saveAudiobookSyncRemote(
   sync: AudiobookUserSyncPayload
 ): Promise<AudiobookUserSyncPayload | null> {
-  const data = await fetchApiJsonIfAvailable<{ sync?: AudiobookUserSyncPayload }>(
-    '/api/audiobooks/sync',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: sync.username || 'guest', sync }),
-    }
-  );
-  return data?.sync ?? null;
+  saveLocalAudiobookSync(sync);
+  return sync;
 }
 
 function readBrowserJsonCache<T>(key: string): T | null {
@@ -374,14 +355,6 @@ export function getCachedAudiobookHome(language = 'English'): AudiobookHomeRespo
 
 export async function fetchAudiobookHomeApi(language = 'English'): Promise<AudiobookHomeResponse> {
   const cleanLang = language || 'English';
-  const serverData = await fetchApiJsonIfAvailable<AudiobookHomeResponse>(
-    `/api/audiobooks/home?language=${encodeURIComponent(cleanLang)}`,
-    { timeoutMs: 4500 }
-  );
-  if (serverData && Array.isArray(serverData.featured) && serverData.featured.length > 0) {
-    writeBrowserJsonCache(`home:${cleanLang.toLowerCase()}`, serverData);
-    return serverData;
-  }
   const browserData = await fetchAudiobookHomeInBrowser(cleanLang);
   if (browserData.featured?.length) {
     writeBrowserJsonCache(`home:${cleanLang.toLowerCase()}`, browserData);
@@ -405,14 +378,6 @@ export async function fetchAudiobookCategoryApi(
   language = 'English'
 ): Promise<AudiobookPageResponse> {
   const cleanLang = language || 'English';
-  const serverData = await fetchApiJsonIfAvailable<AudiobookPageResponse>(
-    `/api/audiobooks/categories?category=${encodeURIComponent(category)}&language=${encodeURIComponent(cleanLang)}&page=${page}&limit=${limit}`,
-    { timeoutMs: 4500 }
-  );
-  if (serverData && Array.isArray(serverData.books) && serverData.books.length > 0) {
-    writeBrowserJsonCache(`cat:${cleanLang.toLowerCase()}:${category}:${page}`, serverData);
-    return serverData;
-  }
   const browserData = await fetchAudiobookCategoryInBrowser(category, page, limit, cleanLang);
   if (browserData.books?.length) {
     writeBrowserJsonCache(`cat:${cleanLang.toLowerCase()}:${category}:${page}`, browserData);
@@ -428,13 +393,6 @@ export async function searchAudiobooksApi(
   signal?: AbortSignal
 ): Promise<AudiobookPageResponse> {
   const cleanLang = language || 'English';
-  const serverData = await fetchApiJsonIfAvailable<AudiobookPageResponse>(
-    `/api/audiobooks/search?q=${encodeURIComponent(query)}&language=${encodeURIComponent(cleanLang)}&page=${page}&limit=${limit}`,
-    { signal, timeoutMs: 4500 }
-  );
-  if (serverData && (Array.isArray(serverData.books) || Array.isArray(serverData.bestsellerMatches))) {
-    return serverData;
-  }
   return searchAudiobooksInBrowser(query, page, limit, cleanLang, signal);
 }
 
@@ -443,14 +401,6 @@ export function getCachedAudiobookDetail(bookId: string): AudiobookDetail | null
 }
 
 export async function fetchAudiobookDetailApi(bookId: string): Promise<AudiobookDetail | null> {
-  const serverData = await fetchApiJsonIfAvailable<{ book?: AudiobookDetail }>(
-    `/api/audiobooks/${encodeURIComponent(bookId)}`,
-    { timeoutMs: 4500 }
-  );
-  if (serverData?.book && serverData.book.chapters?.length > 0) {
-    writeBrowserJsonCache(`book:${bookId}`, serverData.book);
-    return serverData.book;
-  }
   const browserBook = await fetchAudiobookDetailInBrowser(bookId);
   if (browserBook && browserBook.chapters?.length > 0) {
     writeBrowserJsonCache(`book:${bookId}`, browserBook);
@@ -466,17 +416,6 @@ export async function fetchAudiobookLearnTextApi(
   const cacheKey = `learn:${bookId}:${cleanLang.toLowerCase()}`;
   const cached = readBrowserJsonCache<AudiobookLearnTextResponse>(cacheKey);
   if (cached) return cached;
-
-  const serverData = await fetchApiJsonIfAvailable<AudiobookLearnTextResponse>(
-    `/api/audiobooks/learn-text?bookId=${encodeURIComponent(bookId)}&targetLang=${encodeURIComponent(cleanLang)}`,
-    { timeoutMs: 5000 }
-  );
-  if (serverData) {
-    if (serverData.available && serverData.chapters.length > 0) {
-      writeBrowserJsonCache(cacheKey, serverData);
-    }
-    return serverData;
-  }
 
   const browserLearn = await fetchAudiobookLearnTextInBrowser(bookId, cleanLang);
   if (browserLearn.available && browserLearn.chapters.length > 0) {
@@ -495,15 +434,6 @@ export async function translateAudiobookWordApi(
   const mem = wordTranslationMemoryCache.get(key);
   if (mem) return mem;
 
-  const serverData = await fetchApiJsonIfAvailable<AudiobookWordTranslationResponse>(
-    `/api/audiobooks/translate-word?word=${encodeURIComponent(cleanWord)}&from=${encodeURIComponent(fromLang)}&to=${encodeURIComponent(toLang)}`,
-    { timeoutMs: 3500 }
-  );
-  if (serverData) {
-    wordTranslationMemoryCache.set(key, serverData);
-    return serverData;
-  }
-
   const browserRes = await translateAudiobookWordInBrowser(cleanWord, fromLang, toLang);
   wordTranslationMemoryCache.set(key, browserRes);
   return browserRes;
@@ -513,14 +443,6 @@ export async function fetchBestsellerDetailApi(bookId: string): Promise<Bestsell
   const cacheKey = `bestseller:${bookId}`;
   const cached = readBrowserJsonCache<BestsellerBook>(cacheKey);
   if (cached) return cached;
-  const serverData = await fetchApiJsonIfAvailable<{ bestseller?: BestsellerBook }>(
-    `/api/audiobooks/bestsellers/${encodeURIComponent(bookId)}`,
-    { timeoutMs: 3500 }
-  );
-  if (serverData?.bestseller) {
-    writeBrowserJsonCache(cacheKey, serverData.bestseller);
-    return serverData.bestseller;
-  }
   const browserMatch = fetchBestsellerDetailInBrowser(bookId);
   if (browserMatch) {
     writeBrowserJsonCache(cacheKey, browserMatch);

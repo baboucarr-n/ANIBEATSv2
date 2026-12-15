@@ -73,7 +73,8 @@ import {
   type CachedUnifiedPlayResponse,
   type CachedUnifiedSourceKey,
 } from '../../utils/beatsClientCache';
-import { fetchApiJsonIfAvailable, resolveYoutubeIdInBrowser } from '../../utils/browserMusicApi';
+import { resolveYoutubeIdInBrowser } from '../../utils/browserMusicApi';
+import { fetchPodcastChaptersTranscriptInBrowser } from '../../utils/browserPodcastsApi';
 import type {
   PodcastContinueItem,
   PodcastEpisodeItem,
@@ -1446,25 +1447,19 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
       (liveSongSnapshot: LiveBeatsSong | null) => {
         if (!liveSongSnapshot || liveSongSnapshot.isFreeLibraryPocket) return;
         const failedIds = Array.from(failedYoutubeIdsRef.current).slice(-12);
-        const playlistId = extractVaultPlaylistIdFromSongId(liveSongSnapshot.id);
-        void fetchApiJsonIfAvailable<{ action?: string; song?: LiveBeatsSong }>(
-          '/api/beats/live/replace-dead',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              songId: liveSongSnapshot.id,
-              title: liveSongSnapshot.title,
-              artist: liveSongSnapshot.artist,
-              room: liveSongSnapshot.room,
-              playlistId,
-              failedYoutubeIds: failedIds,
-            }),
-          }
+        void resolveYoutubeIdInBrowser(
+          liveSongSnapshot.title,
+          liveSongSnapshot.artist,
+          undefined,
+          failedIds
         )
-          .then((payload) => {
-            if (!payload?.song) return;
-            const replacement = payload.song;
+          .then((resolved) => {
+            if (!resolved?.videoId) return;
+            const replacement: LiveBeatsSong = {
+              ...liveSongSnapshot,
+              youtube_id: resolved.videoId,
+              youtube_id_alts: resolved.alts,
+            };
             const nextQueue = liveSongQueueRef.current.map((item) =>
               item.id === liveSongSnapshot.id ? replacement : item
             );
@@ -1670,29 +1665,22 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           liveYtResolveAttemptedRef.current.add(targetTrackKey);
           setStatus('loading');
           const excludeArr = Array.from(failedYoutubeIdsRef.current).slice(-12);
-          const excludeList = excludeArr.join(',');
           const expectedId = targetTrackKey;
-          const roomParam = curLive?.room || curTrack?.roomKey || 'rnb';
-          void fetchApiJsonIfAvailable<{
-            youtube_id?: string;
-            youtube_id_alts?: string[];
-            preview_url?: string;
-          }>(
-            `/api/beats/live/resolve-youtube?title=${encodeURIComponent(targetTitle)}&artist=${encodeURIComponent(targetArtist)}&room=${encodeURIComponent(roomParam)}&exclude=${encodeURIComponent(excludeList)}`,
-            { timeoutMs: 3000 }
+          void resolveYoutubeIdInBrowser(
+            targetTitle,
+            targetArtist,
+            undefined,
+            excludeArr
           )
-            .then(async (resolved) => {
-              if (resolved?.youtube_id) return resolved;
-              const browserRes = await resolveYoutubeIdInBrowser(
-                targetTitle,
-                targetArtist,
-                undefined,
-                excludeArr
-              );
+            .then((browserRes) => {
               if (!browserRes?.videoId) return null;
               return {
                 youtube_id: browserRes.videoId,
                 youtube_id_alts: browserRes.alts,
+              } as {
+                youtube_id?: string;
+                youtube_id_alts?: string[];
+                preview_url?: string;
               };
             })
             .then((resolved) => {
@@ -3262,8 +3250,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
     const buildPodcastStreamUrl = useCallback(
       (
         episode: PodcastEpisodeItem,
-        quality: '96' | 'high',
-        seekable = false,
+        _quality: '96' | 'high',
+        _seekable = false,
         overrideAudioUrl?: string
       ): string => {
         const audioUrl =
@@ -3272,15 +3260,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             ? activePodcastResolvedRef.current?.audioUrl
             : undefined) ||
           episode.audioUrl;
-        if (!audioUrl) return '';
-        const params = new URLSearchParams({
-          u: audioUrl,
-          q: quality,
-        });
-        if (seekable) {
-          params.set('seek', '1');
-        }
-        return `/api/podcasts/stream?${params.toString()}`;
+        return audioUrl || '';
       },
       []
     );
@@ -3714,10 +3694,10 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
 
           // Warm chapters/transcript metadata in background if available
           if (activeEp.chaptersUrl || activeEp.transcriptUrl) {
-            const params = new URLSearchParams({ episodeId: activeEp.id });
-            if (activeEp.chaptersUrl) params.set('chaptersUrl', activeEp.chaptersUrl);
-            if (activeEp.transcriptUrl) params.set('transcriptUrl', activeEp.transcriptUrl);
-            void fetch(`/api/podcasts/chapters-transcript?${params.toString()}`).catch(() => {});
+            void fetchPodcastChaptersTranscriptInBrowser(
+              activeEp.chaptersUrl,
+              activeEp.transcriptUrl
+            ).catch(() => {});
           }
         });
       },
@@ -5562,36 +5542,6 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             const audio = mp3AudioRef.current;
             const ep = activePodcastEpisodeRef.current;
             const targetSec = clamped / 1000;
-            // If podcast is currently playing the un-seekable 96k live pipe, swap seamlessly to Range-seekable stream
-            if (
-              ep &&
-              audio.src.includes('/api/podcasts/stream') &&
-              !audio.src.includes('seek=1')
-            ) {
-              const seekableUrl = buildPodcastStreamUrl(ep, 'high', true);
-              const myNonce = playRequestNonceRef.current;
-              const wasPlaying = !audio.paused;
-              setPositionMs(clamped);
-              setIsBuffering(wasPlaying);
-              audio.src = seekableUrl;
-              audio.addEventListener(
-                'loadedmetadata',
-                () => {
-                  if (playRequestNonceRef.current !== myNonce) return;
-                  try {
-                    audio.currentTime = targetSec;
-                  } catch {
-                    // ignore
-                  }
-                  audio.playbackRate = playbackRateRef.current;
-                  if (wasPlaying) {
-                    void audio.play().catch(() => setStatus('paused'));
-                  }
-                },
-                { once: true }
-              );
-              return;
-            }
             audio.currentTime = targetSec;
             setPositionMs(clamped);
             if (ep) {

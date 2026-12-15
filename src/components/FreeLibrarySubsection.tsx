@@ -19,20 +19,11 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type {
-  AudioPlaybackStatus,
-  FreeLibraryPopEvent,
-  FreeLibraryPopTrackStats,
-  FreeLibraryPopsResponse,
-  FreeLibrarySource,
-  JamendoSearchResponse,
-  JamendoSortOrder,
-  JamendoTrack,
-} from '../types/jamendo';
-import type { LiveBeatsSong, LivePaginatedSongsResponse } from '../types/beatsLive';
+import type { LiveBeatsSong } from '../types/beatsLive';
+import type { JamendoSearchResponse, JamendoSortOrder, JamendoTrack, FreeLibraryPopEvent, FreeLibraryPopTrackStats, FreeLibraryPopsResponse, FreeLibrarySource, AudioPlaybackStatus } from '../types/jamendo';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 import {
-  fetchApiJsonIfAvailable,
+  fetchAudiusTrendingInBrowser,
   getFreeLibraryTracksInBrowser,
 } from '../utils/browserMusicApi';
 
@@ -48,6 +39,32 @@ interface FreeLibrarySubsectionProps {
 }
 
 const POP_USERNAME_STORAGE_KEY = 'anibeats_pop_username_v1';
+const FREE_LIB_POPS_STORAGE_KEY = 'anibeats_free_lib_pops_v1';
+
+function readStoredFreePops(): FreeLibraryPopsResponse {
+  if (typeof window === 'undefined') return { events: [], counts: {}, top10: [] };
+  try {
+    const raw = window.localStorage.getItem(FREE_LIB_POPS_STORAGE_KEY);
+    if (!raw) return { events: [], counts: {}, top10: [] };
+    const parsed = JSON.parse(raw) as Partial<FreeLibraryPopsResponse>;
+    return {
+      events: Array.isArray(parsed.events) ? parsed.events : [],
+      counts: parsed.counts && typeof parsed.counts === 'object' ? parsed.counts : {},
+      top10: Array.isArray(parsed.top10) ? parsed.top10 : [],
+    };
+  } catch {
+    return { events: [], counts: {}, top10: [] };
+  }
+}
+
+function writeStoredFreePops(data: FreeLibraryPopsResponse): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(FREE_LIB_POPS_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // ignore
+  }
+}
 
 const GENRE_FILTERS: { id: string; label: string }[] = [
   { id: 'all', label: 'All Rooms' },
@@ -170,9 +187,8 @@ function popRecordToJamendoTrack(
     audioUrl: rec.audioUrl,
     downloadUrl:
       source === 'audius'
-        ? rec.downloadAllowed
-          ? `/api/audius/stream/${encodeURIComponent(rawTrackId)}?download=1`
-          : rec.audioUrl
+        ? rec.audioUrl ||
+          `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(rawTrackId)}/stream?app_name=ANIBEATS`
         : rec.downloadAllowed
           ? `https://prod-1.storage.jamendo.com/download/track/${encodeURIComponent(rec.trackId)}/mp32/`
           : rec.audioUrl,
@@ -336,24 +352,37 @@ export function FreeLibrarySubsection({
   useEffect(() => {
     let cancelled = false;
     setPopLoading(true);
-    void fetchApiJsonIfAvailable<FreeLibraryPopsResponse>('/api/jamendo/pops')
-      .then((data) => {
-        if (cancelled || !data) return;
-        setPopEvents(Array.isArray(data.events) ? data.events : []);
-        setPopCounts(data.counts ?? {});
-        setPopTop10(Array.isArray(data.top10) ? data.top10 : []);
-      })
-      .finally(() => {
-        if (!cancelled) setPopLoading(false);
-      });
+    const localPops = readStoredFreePops();
+    setPopEvents(localPops.events);
+    setPopCounts(localPops.counts);
+    setPopTop10(localPops.top10);
+    setPopLoading(false);
 
-    void fetchApiJsonIfAvailable<LivePaginatedSongsResponse>(
-      '/api/beats/live/free-library?limit=24'
-    ).then((data) => {
-      if (cancelled || !data || !Array.isArray(data.songs)) return;
-      const mapped = data.songs
+    void fetchAudiusTrendingInBrowser(20, undefined, 2200).then((songs) => {
+      if (cancelled || !songs.length) return;
+      const mapped = songs
         .filter((s) => Boolean(s.audio_url?.trim()))
-        .map(livePocketToJamendoTrack);
+        .map((s) => ({
+          id: s.id,
+          source: (s.sourceProvider === 'jamendo' ? 'jamendo' : 'audius') as FreeLibrarySource,
+          sourceTrackId: s.id.replace(/^audius:/, ''),
+          title: s.title,
+          artistId: '',
+          artistName: s.artist,
+          albumName: s.vibe || 'Trending Free',
+          albumId: '',
+          durationSec: s.durationSec || 180,
+          releasedate: '',
+          imageUrl: s.cover_url,
+          audioUrl: s.audio_url || '',
+          downloadUrl: s.downloadUrl || s.audio_url || '',
+          downloadAllowed: Boolean(s.downloadAllowed ?? true),
+          shareUrl: '',
+          licenseUrl: '',
+          licenseLabel: 'Audius Stream',
+          artistCredit: s.credit || `Music by ${s.artist}`,
+          genres: [s.vibe || 'Free Audio'],
+        }));
       setTrendingPocketTracks(mapped);
     });
 
@@ -365,7 +394,7 @@ export function FreeLibrarySubsection({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
-    }, 320);
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
@@ -374,32 +403,13 @@ export function FreeLibrarySubsection({
     setLoading(true);
     setErrorMsg(null);
 
-    const params = new URLSearchParams({
-      limit: '16',
-      offset: '0',
-      order: sortOrder,
-    });
-    if (debouncedQuery) params.set('q', debouncedQuery);
-    if (selectedGenre !== 'all') params.set('tag', selectedGenre);
-
-    fetchApiJsonIfAvailable<JamendoSearchResponse & { error?: string }>(
-      `/api/free-library/tracks?${params.toString()}`,
-      { signal: controller.signal }
-    )
-      .then(async (serverData) => {
-        if (controller.signal.aborted) return;
-        if (serverData && Array.isArray(serverData.tracks) && serverData.tracks.length > 0) {
-          setTracks(serverData.tracks);
-          setHasMore(serverData.hasMore);
-          setSourceStats(serverData.sources ?? null);
-          return;
-        }
-        const browserData = await getFreeLibraryTracksInBrowser({
-          q: debouncedQuery,
-          tag: selectedGenre,
-          limit: 16,
-          offset: 0,
-        });
+    getFreeLibraryTracksInBrowser({
+      q: debouncedQuery,
+      tag: selectedGenre,
+      limit: 16,
+      offset: 0,
+    })
+      .then((browserData) => {
         if (controller.signal.aborted) return;
         setTracks(browserData.tracks);
         setHasMore(browserData.hasMore);
@@ -426,26 +436,13 @@ export function FreeLibrarySubsection({
     if (loadingMore || !hasMore) return;
     setLoadingMore(true);
 
-    const params = new URLSearchParams({
-      limit: '16',
-      offset: String(tracks.length),
-      order: sortOrder,
-    });
-    if (debouncedQuery) params.set('q', debouncedQuery);
-    if (selectedGenre !== 'all') params.set('tag', selectedGenre);
-
     try {
-      let data = await fetchApiJsonIfAvailable<JamendoSearchResponse & { error?: string }>(
-        `/api/free-library/tracks?${params.toString()}`
-      );
-      if (!data || !Array.isArray(data.tracks)) {
-        data = await getFreeLibraryTracksInBrowser({
-          q: debouncedQuery,
-          tag: selectedGenre,
-          limit: 16,
-          offset: tracks.length,
-        });
-      }
+      const data = await getFreeLibraryTracksInBrowser({
+        q: debouncedQuery,
+        tag: selectedGenre,
+        limit: 16,
+        offset: tracks.length,
+      });
       const seen = new Set(tracks.map((t) => t.id));
       const merged = [...tracks, ...data.tracks.filter((t) => !seen.has(t.id))];
       setTracks(merged);
@@ -461,7 +458,7 @@ export function FreeLibrarySubsection({
     } finally {
       setLoadingMore(false);
     }
-  }, [debouncedQuery, hasMore, loadingMore, selectedGenre, sortOrder, tracks]);
+  }, [debouncedQuery, hasMore, loadingMore, selectedGenre, tracks]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -526,43 +523,66 @@ export function FreeLibrarySubsection({
 
       try {
         const resolvedSource = resolveTrackSource(track);
-        const isExternalRedirectBlocked = resolvedSource === 'audius';
-        const data = await fetchApiJsonIfAvailable<FreeLibraryPopsResponse & { error?: string }>(
-          '/api/jamendo/pop',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              username: activeUser,
-              track: {
-                id: track.id,
-                source: resolvedSource,
-                title: track.title,
-                artistName: track.artistName,
-                albumName: track.albumName,
-                imageUrl: track.imageUrl,
-                audioUrl: track.audioUrl,
-                downloadAllowed: track.downloadAllowed,
-                shareUrl: isExternalRedirectBlocked ? '' : track.shareUrl,
-                licenseUrl: isExternalRedirectBlocked ? '' : track.licenseUrl,
-                licenseLabel: track.licenseLabel,
-                artistCredit: track.artistCredit,
-                durationSec: track.durationSec,
-              },
-            }),
-          }
-        );
-
-        if (data) {
-          setPopEvents(Array.isArray(data.events) ? data.events : []);
-          setPopCounts(data.counts ?? {});
-          setPopTop10(Array.isArray(data.top10) ? data.top10 : []);
-        } else {
-          setPopCounts((prev) => ({
-            ...prev,
-            [track.id]: (prev[track.id] ?? 0) + 1,
-          }));
+        const nowIso = new Date().toISOString();
+        const event: FreeLibraryPopEvent = {
+          id: `pop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          trackId: track.id,
+          source: resolvedSource,
+          title: track.title,
+          artistName: track.artistName,
+          albumName: track.albumName,
+          imageUrl: track.imageUrl,
+          audioUrl: track.audioUrl,
+          downloadAllowed: track.downloadAllowed,
+          shareUrl: track.shareUrl,
+          licenseUrl: track.licenseUrl,
+          licenseLabel: track.licenseLabel,
+          artistCredit: track.artistCredit,
+          durationSec: track.durationSec,
+          username: activeUser,
+          poppedAt: nowIso,
+        };
+        const stored = readStoredFreePops();
+        const nextCounts = {
+          ...stored.counts,
+          [track.id]: (stored.counts[track.id] ?? 0) + 1,
+        };
+        const nextEvents = [event, ...stored.events].slice(0, 40);
+        const topMap = new Map<string, FreeLibraryPopTrackStats>();
+        for (const item of stored.top10) {
+          topMap.set(item.trackId, item);
         }
+        topMap.set(track.id, {
+          trackId: track.id,
+          source: resolvedSource,
+          title: track.title,
+          artistName: track.artistName,
+          albumName: track.albumName,
+          imageUrl: track.imageUrl,
+          audioUrl: track.audioUrl,
+          downloadAllowed: track.downloadAllowed,
+          shareUrl: track.shareUrl,
+          licenseUrl: track.licenseUrl,
+          licenseLabel: track.licenseLabel,
+          artistCredit: track.artistCredit,
+          durationSec: track.durationSec,
+          popCount: nextCounts[track.id],
+          lastPoppedAt: nowIso,
+          lastPoppedBy: activeUser,
+        });
+        const nextTop10 = Array.from(topMap.values())
+          .sort((a, b) => b.popCount - a.popCount)
+          .slice(0, 10);
+        const nextState: FreeLibraryPopsResponse = {
+          events: nextEvents,
+          counts: nextCounts,
+          top10: nextTop10,
+        };
+        writeStoredFreePops(nextState);
+        setPopEvents(nextEvents);
+        setPopCounts(nextCounts);
+        setPopTop10(nextTop10);
+
         onEnqueueTrack?.(track);
         onRewardsUpdated?.();
         setRecentPoppedId(track.id);
@@ -1161,6 +1181,9 @@ export function FreeLibrarySubsection({
                           <h4 className="text-[15px] font-bold text-white truncate">
                             {track.title}
                           </h4>
+                          <span className="font-data text-[9px] font-bold uppercase tracking-[0.06em] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                            FULL
+                          </span>
                         </div>
                         <span className="font-data text-[11px] font-semibold text-[#EA843D] tabular-nums shrink-0">
                           {popCount} POP{popCount === 1 ? '' : 's'}

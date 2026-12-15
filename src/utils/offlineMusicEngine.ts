@@ -4,6 +4,8 @@ import type { LiveBeatsSong } from '../types/beatsLive';
 import type { PodcastEpisodeItem } from '../types/beatsPodcasts';
 import type { AudiobookChapter, AudiobookSummary } from '../types/audiobooks';
 import type { JamendoTrack } from '../types/jamendo';
+import { searchAudiusInBrowser, searchJamendoInBrowser } from './browserMusicApi';
+import { resolvePodcastPlayInBrowser } from './browserPodcastsApi';
 
 export const OFFLINE_EXPIRY_DAYS = 30;
 export const OFFLINE_EXPIRY_MS = OFFLINE_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
@@ -987,58 +989,77 @@ class OfflineMusicManager {
     let durationSec = song.durationSec;
 
     if (song.sourceProvider === 'audius' && song.id) {
-      const enc = encodeURIComponent(song.id);
-      streamUrl128 = `/api/play/stream?source=audius&id=${enc}&q=128`;
-      streamUrl256 = `/api/play/stream?source=audius&id=${enc}&q=high`;
+      const rawId = encodeURIComponent(song.id.replace(/^audius:/i, ''));
+      const direct =
+        song.audio_url?.startsWith('http')
+          ? song.audio_url
+          : `https://discoveryprovider.audius.co/v1/tracks/${rawId}/stream?app_name=ANIBEATS`;
+      streamUrl128 = direct;
+      streamUrl256 = direct;
       ccSource = 'audius';
       licenseLabel = 'Audius Artist-Permitted Stream';
-    } else if (song.sourceProvider === 'jamendo' && song.audio_url) {
-      const encId = encodeURIComponent(song.id.replace(/^jamendo-/i, '') || song.id);
-      const rawUrl = song.audio_url;
-      if (rawUrl.startsWith('/api/play/stream')) {
-        streamUrl128 = rawUrl.replace(/([?&])q=[^&]+/g, '$1q=128');
-        streamUrl256 = rawUrl.replace(/([?&])q=[^&]+/g, '$1q=high');
-      } else {
-        streamUrl128 = `/api/play/stream?source=jamendo&id=${encId}&q=128&u=${encodeURIComponent(rawUrl)}`;
-        streamUrl256 = `/api/play/stream?source=jamendo&id=${encId}&q=high&u=${encodeURIComponent(rawUrl)}`;
-      }
+    } else if (song.sourceProvider === 'jamendo' && song.audio_url && !song.audio_url.startsWith('/api/')) {
+      streamUrl128 = song.audio_url;
+      streamUrl256 = song.audio_url;
       ccSource = 'jamendo';
       licenseLabel = 'Creative Commons (Jamendo)';
+    } else if (song.audio_url?.startsWith('http')) {
+      streamUrl128 = song.audio_url;
+      streamUrl256 = song.audio_url;
+      ccSource = 'audius';
+      licenseLabel = 'Creative Commons / Artist Permitted';
     } else {
-      const params = new URLSearchParams({
-        title: song.title,
-        artist: song.artist || '',
+      const queryText = `${song.artist || ''} ${song.title}`.trim();
+      const [audiusHits, jamendoRes] = await Promise.all([
+        searchAudiusInBrowser(queryText, 5, 2500),
+        searchJamendoInBrowser(queryText, 5, 2500),
+      ]);
+      const targetTitle = song.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const audiusExact = audiusHits.find((h) => {
+        const ht = h.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return Boolean(h.audio_url) && (ht.includes(targetTitle) || targetTitle.includes(ht));
       });
-      if (song.room) params.set('room', song.room);
-      if (song.id) params.set('songId', song.id);
-      if (song.sourceProvider) params.set('source', song.sourceProvider);
+      const jamExact = jamendoRes.rawTracks.find((t) => {
+        const jt = t.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return Boolean(t.audioUrl) && (jt.includes(targetTitle) || targetTitle.includes(jt));
+      });
 
-      const res = await fetch(`/api/offline/resolve-cc?${params.toString()}`);
-      if (!res.ok) {
-        throw new Error('Failed to check Creative Commons eligibility');
-      }
-      const cc = (await res.json()) as ResolveCcApiResponse;
-      if (!cc.eligible || !cc.streamUrl128) {
+      if (audiusExact?.audio_url) {
+        streamUrl128 = audiusExact.audio_url;
+        streamUrl256 = audiusExact.audio_url;
+        ccSource = 'audius';
+        licenseLabel = 'Audius Artist-Permitted Stream';
+        ccTitle = audiusExact.title;
+        ccArtist = audiusExact.artist;
+        ccCover = audiusExact.cover_url || song.cover_url;
+        durationSec = audiusExact.durationSec || song.durationSec;
+      } else if (jamExact?.audioUrl) {
+        streamUrl128 = jamExact.audioUrl;
+        streamUrl256 = jamExact.audioUrl;
+        ccSource = 'jamendo';
+        licenseLabel = 'Creative Commons (Jamendo)';
+        ccTitle = jamExact.title;
+        ccArtist = jamExact.artistName;
+        ccCover = jamExact.imageUrl || song.cover_url;
+        durationSec = jamExact.durationSec || song.durationSec;
+      } else {
+        const similar: LiveBeatsSong | null = audiusHits[0]?.audio_url
+          ? {
+              ...audiusHits[0],
+              sourceProvider: 'audius',
+            }
+          : null;
         this.unavailableByKey[job.targetKey] = {
           targetKey: job.targetKey,
           title: song.title,
           artist: song.artist,
-          message: cc.message || 'Offline not available for this song — try CC version',
-          similarCcTrack: cc.similarCcTrack ?? null,
+          message: 'Offline not available for this song — try CC version',
+          similarCcTrack: similar,
           checkedAt: Date.now(),
         };
         this.emit();
         return;
       }
-
-      streamUrl128 = cc.streamUrl128;
-      streamUrl256 = cc.streamUrl256;
-      ccSource = cc.ccSource || 'audius';
-      licenseLabel = cc.licenseLabel || 'Creative Commons / Artist Permitted';
-      ccTitle = cc.ccTitle || song.title;
-      ccArtist = cc.ccArtist || song.artist;
-      ccCover = cc.coverUrl || song.cover_url;
-      durationSec = cc.durationSec || song.durationSec;
     }
 
     const use256Direct = this.highQualityWifi && isLikelyWifiOrUnmetered() && Boolean(streamUrl256);
@@ -1111,16 +1132,15 @@ class OfflineMusicManager {
 
     const source = track.source === 'audius' ? 'audius' : 'jamendo';
     const rawId = track.sourceTrackId || track.id.replace(/^(audius|jamendo):/i, '');
-    const encId = encodeURIComponent(rawId);
+    const directAudio =
+      track.audioUrl?.startsWith('http')
+        ? track.audioUrl
+        : source === 'audius'
+          ? `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(rawId)}/stream?app_name=ANIBEATS`
+          : `https://prod-1.storage.jamendo.com/download/track/${encodeURIComponent(rawId)}/mp32/`;
 
-    const streamUrl128 =
-      source === 'audius'
-        ? `/api/play/stream?source=audius&id=${encId}&q=128`
-        : `/api/play/stream?source=jamendo&id=${encId}&q=128&u=${encodeURIComponent(track.audioUrl)}`;
-    const streamUrl256 =
-      source === 'audius'
-        ? `/api/play/stream?source=audius&id=${encId}&q=high`
-        : `/api/play/stream?source=jamendo&id=${encId}&q=high&u=${encodeURIComponent(track.audioUrl)}`;
+    const streamUrl128 = directAudio;
+    const streamUrl256 = directAudio;
 
     const use256Direct = this.highQualityWifi && isLikelyWifiOrUnmetered();
     const chosenUrl = use256Direct ? streamUrl256 : streamUrl128;
@@ -1175,25 +1195,14 @@ class OfflineMusicManager {
     job.progressPct = 4;
     this.emit();
 
-    let proxyUrl = `/api/podcasts/stream?u=${encodeURIComponent(episode.audioUrl)}&q=96&seek=1`;
+    let proxyUrl = episode.audioUrl;
     try {
-      const resolveParams = new URLSearchParams({
-        episodeId: episode.id,
-        podcastId: episode.podcastId,
-        feedUrl: episode.feedUrl || '',
-        audioUrl: episode.audioUrl || '',
-        title: episode.title,
-        podcastTitle: episode.podcastTitle,
-        q: '96',
-      });
-      const res = await fetch(`/api/podcasts/play?${resolveParams.toString()}`);
-      if (res.ok) {
-        const resolved = (await res.json()) as { lightUrl?: string; url?: string };
-        if (resolved.lightUrl) proxyUrl = resolved.lightUrl;
-        else if (resolved.url) proxyUrl = resolved.url;
+      const resolved = await resolvePodcastPlayInBrowser(episode, false);
+      if (resolved?.audioUrl) {
+        proxyUrl = resolved.audioUrl;
       }
     } catch {
-      // fall back cleanly to episode.audioUrl stream proxy
+      // fall back cleanly to episode.audioUrl
     }
 
     job.status = 'downloading';
@@ -1251,7 +1260,7 @@ class OfflineMusicManager {
     // Always prefer light 64kbps on cellular/slow Gambia connections, 128kbps on unmetered Wi-Fi if HQ enabled
     const useHigh = this.highQualityWifi && isLikelyWifiOrUnmetered() && Boolean(chapter.audioUrlHigh);
     const rawArchiveUrl = useHigh ? chapter.audioUrlHigh : chapter.audioUrlLight || chapter.audioUrlHigh;
-    const proxyUrl = `/api/audiobooks/stream?url=${encodeURIComponent(rawArchiveUrl)}`;
+    const proxyUrl = rawArchiveUrl;
 
     const { bytes, mimeType } = await fetchStreamWithProgress(proxyUrl, (pct) => {
       job.progressPct = Math.max(5, Math.min(92, pct));

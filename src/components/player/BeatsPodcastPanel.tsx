@@ -19,6 +19,7 @@ import {
   createPodcastClipRemote,
   formatPodcastTimestamp,
 } from '../../utils/podcastStorage';
+import { fetchPodcastChaptersTranscriptInBrowser } from '../../utils/browserPodcastsApi';
 
 interface BeatsPodcastPanelProps {
   open: boolean;
@@ -83,17 +84,12 @@ export function BeatsPodcastPanel({
 
     const controller = new AbortController();
     setLoading(true);
-    const params = new URLSearchParams({ episodeId: episode.id });
-    if (episode.chaptersUrl) params.set('chaptersUrl', episode.chaptersUrl);
-    if (episode.transcriptUrl) params.set('transcriptUrl', episode.transcriptUrl);
 
-    fetch(`/api/podcasts/chapters-transcript?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Failed to load podcast metadata');
-        return (await res.json()) as PodcastChaptersTranscriptResponse;
-      })
+    fetchPodcastChaptersTranscriptInBrowser(
+      episode.chaptersUrl,
+      episode.transcriptUrl,
+      controller.signal
+    )
       .then((payload) => {
         if (controller.signal.aborted) return;
         panelSessionCache.set(cacheKey, payload);

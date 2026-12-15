@@ -358,6 +358,14 @@ export function OnTheRadarUploadsSubsection({
     setPublicError(null);
     try {
       const res = await fetch('/api/radar-uploads');
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.toLowerCase().includes('application/json')) {
+        setUploads([]);
+        setPopEvents([]);
+        setTop10([]);
+        setPopCounts({});
+        return;
+      }
       const data = (await res.json()) as RadarUploadsPublicResponse & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'Failed to load ON THE RADAR uploads.');
@@ -366,8 +374,11 @@ export function OnTheRadarUploadsSubsection({
       setPopEvents(Array.isArray(data.popEvents) ? data.popEvents : []);
       setTop10(Array.isArray(data.top10) ? data.top10 : []);
       setPopCounts(data.counts ?? {});
-    } catch (err) {
-      setPublicError(err instanceof Error ? err.message : 'Unable to load ON THE RADAR uploads.');
+    } catch {
+      setUploads([]);
+      setPopEvents([]);
+      setTop10([]);
+      setPopCounts({});
     } finally {
       setLoadingPublic(false);
     }
@@ -377,7 +388,8 @@ export function OnTheRadarUploadsSubsection({
     setSuggestLoading(true);
     try {
       const res = await fetch('/api/beats/artist-suggestions');
-      if (!res.ok) return;
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.toLowerCase().includes('application/json')) return;
       const data = (await res.json()) as { suggestions?: BeatsArtistSuggestion[] };
       if (Array.isArray(data.suggestions)) {
         setSuggestions(data.suggestions);

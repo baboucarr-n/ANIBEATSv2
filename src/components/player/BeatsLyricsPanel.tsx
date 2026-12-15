@@ -19,6 +19,114 @@ function makeLyricsCacheKey(title: string, artist: string, youtubeId?: string): 
   return `${title.trim().toLowerCase()}|${artist.trim().toLowerCase()}|${(youtubeId || '').trim()}`;
 }
 
+function parseLrcLines(lrcText: string): LyricsLine[] {
+  const lines: LyricsLine[] = [];
+  for (const rawLine of lrcText.split(/\r?\n/)) {
+    const match = rawLine.match(/^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/);
+    if (!match) continue;
+    const mins = Number(match[1]) || 0;
+    const secs = Number(match[2]) || 0;
+    const fracRaw = (match[3] || '0').padEnd(3, '0').slice(0, 3);
+    const ms = Number(fracRaw) || 0;
+    const text = (match[4] || '').trim();
+    if (!text) continue;
+    lines.push({ timeMs: (mins * 60 + secs) * 1000 + ms, text });
+  }
+  return lines;
+}
+
+async function fetchLyricsInBrowser(
+  title: string,
+  artist: string,
+  signal: AbortSignal
+): Promise<LyricsResponse> {
+  const empty: LyricsResponse = {
+    found: false,
+    synced: false,
+    source: 'none',
+    sourceLabel: '',
+    matchedTitle: title,
+    matchedArtist: artist,
+    lines: [],
+    plainText: '',
+  };
+
+  interface LrcLibItem {
+    trackName?: string;
+    artistName?: string;
+    syncedLyrics?: string | null;
+    plainLyrics?: string | null;
+  }
+
+  const pickPayload = (item: LrcLibItem | null | undefined): LyricsResponse | null => {
+    if (!item) return null;
+    const syncedRaw = (item.syncedLyrics || '').trim();
+    const plainRaw = (item.plainLyrics || '').trim();
+    if (!syncedRaw && !plainRaw) return null;
+    const parsedSynced = syncedRaw ? parseLrcLines(syncedRaw) : [];
+    if (parsedSynced.length > 0) {
+      return {
+        found: true,
+        synced: true,
+        source: 'lrclib',
+        sourceLabel: 'lrclib · Synced',
+        matchedTitle: item.trackName || title,
+        matchedArtist: item.artistName || artist,
+        lines: parsedSynced,
+        plainText: plainRaw || parsedSynced.map((l) => l.text).join('\n'),
+      };
+    }
+    const plainLines: LyricsLine[] = plainRaw
+      .split(/\r?\n/)
+      .map((t) => ({ timeMs: null, text: t }));
+    return {
+      found: true,
+      synced: false,
+      source: 'lrclib',
+      sourceLabel: 'lrclib',
+      matchedTitle: item.trackName || title,
+      matchedArtist: item.artistName || artist,
+      lines: plainLines,
+      plainText: plainRaw,
+    };
+  };
+
+  try {
+    const getUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
+    const getRes = await fetch(getUrl, { signal });
+    if (getRes.ok) {
+      const item = (await getRes.json()) as LrcLibItem;
+      const picked = pickPayload(item);
+      if (picked) return picked;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err;
+  }
+
+  try {
+    const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${artist} ${title}`.trim())}`;
+    const searchRes = await fetch(searchUrl, { signal });
+    if (searchRes.ok) {
+      const items = (await searchRes.json()) as LrcLibItem[];
+      if (Array.isArray(items)) {
+        const cleanT = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const match =
+          items.find(
+            (i) =>
+              (i.syncedLyrics || i.plainLyrics) &&
+              (i.trackName || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(cleanT)
+          ) || items.find((i) => Boolean(i.syncedLyrics || i.plainLyrics));
+        const picked = pickPayload(match);
+        if (picked) return picked;
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err;
+  }
+
+  return empty;
+}
+
 export function BeatsLyricsPanel({
   open,
   title,
@@ -53,23 +161,7 @@ export function BeatsLyricsPanel({
     setLoading(true);
     setData(null);
 
-    const params = new URLSearchParams({
-      title: cleanTitle,
-      artist: cleanArtist,
-    });
-    if (youtubeId?.trim()) {
-      params.set('youtubeId', youtubeId.trim());
-    }
-
-    fetch(`/api/beats/lyrics?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error('Lyrics request failed');
-        }
-        return (await res.json()) as LyricsResponse;
-      })
+    fetchLyricsInBrowser(cleanTitle, cleanArtist, controller.signal)
       .then((payload) => {
         if (controller.signal.aborted) return;
         sessionLyricsCache.set(cacheKey, payload);

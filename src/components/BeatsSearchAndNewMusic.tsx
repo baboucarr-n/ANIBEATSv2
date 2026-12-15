@@ -2,6 +2,7 @@ import { ArrowLeft, Flame, Heart, ListPlus, Loader2, Music2, Pause, Play, Sparkl
 import { BEATS_ROOMS } from '../data/beatsRoomsData';
 import type { LiveBeatsSong } from '../types/beatsLive';
 import { toThumbnailCoverUrl } from '../utils/beatsClientCache';
+import { getSongPlaybackBadge } from '../utils/browserMusicApi';
 import type { CuratedTrackPopInput } from './ElsewhereRoomSubsection';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 
@@ -143,9 +144,20 @@ export function CatalogTrackRowsList({
                   <p className="text-[14px] font-bold text-white leading-snug truncate">
                     {track.title}
                   </p>
-                  <p className="text-[12px] text-zinc-400 truncate mt-0.5">
-                    {track.artist}
-                  </p>
+                  <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                    <span
+                      className={`font-data text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ${
+                        getSongPlaybackBadge(track) === 'FULL'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-[#F5B041]/15 text-[#F5B041] border-[#F5B041]/35'
+                      }`}
+                    >
+                      {getSongPlaybackBadge(track) === 'FULL' ? 'FULL' : 'PREVIEW - 30S'}
+                    </span>
+                    <p className="text-[12px] text-zinc-400 truncate">
+                      {track.artist}
+                    </p>
+                  </div>
                 </div>
               </div>
 
