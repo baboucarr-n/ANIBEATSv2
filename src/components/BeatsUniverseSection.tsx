@@ -610,15 +610,7 @@ function getLiveSongLengthKind(
   song: LiveBeatsSong,
   failedYtSet?: Set<string>
 ): 'full' | 'preview' | 'external' {
-  if (song.audio_url?.trim()) return 'full';
-  const yt =
-    song.youtube_id ||
-    (!song.isFreeLibraryPocket ? findClientCatalogYoutubeId(song.title, song.artist) : undefined);
-  if (
-    !song.isFreeLibraryPocket &&
-    isValidYtId(yt) &&
-    !failedYtSet?.has(yt.trim())
-  ) {
+  if (getSongPlaybackBadge(song, failedYtSet) === 'FULL') {
     return 'full';
   }
   if (song.preview_url?.trim()) return 'preview';
@@ -3445,7 +3437,8 @@ export function BeatsUniverseSection() {
   const nowPlayingIsPreview = Boolean(
     hasSelectedSong &&
       !isAudioOnlyNowPlaying &&
-      (playerSnapshot.anibeatsSource === 'spotify-preview' ||
+      (playerSnapshot.exactFullNotFound ||
+        playerSnapshot.anibeatsSource === 'spotify-preview' ||
         (playerSnapshot.activeMode === 'spotify' && Boolean(playerSnapshot.previewUrl)) ||
         (!playerSnapshot.mp3Url &&
           !playerSnapshot.youtubeVideoId &&
@@ -3913,7 +3906,7 @@ export function BeatsUniverseSection() {
                 </span>
                 {nowPlayingIsPreview ? (
                   <span className="font-data text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-black/80 text-[#F5B041] border border-[#F5B041]/45 shrink-0">
-                    Preview - 30s
+                    PREVIEW - 30S
                   </span>
                 ) : nowPlayingIsFull ? (
                   <span className="font-data text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-black/80 text-emerald-300 border border-emerald-500/40 shrink-0">
@@ -3936,6 +3929,16 @@ export function BeatsUniverseSection() {
           <p className="text-xs text-zinc-400 truncate mt-0.5">
             {hasSelectedSong ? nowPlayingArtist : 'Choose a track from any room'}
           </p>
+          {nowPlayingIsPreview && (
+            <div className="mt-1 space-y-0.5">
+              <p className="text-[10px] font-medium text-[#F5B041] truncate">
+                Exact full version not found - playing preview
+              </p>
+              <p className="text-[10px] text-zinc-400 truncate">
+                Full version not found for exact match
+              </p>
+            </div>
+          )}
           {hasSelectedSong &&
             nowPlayingArtist &&
             (() => {
@@ -4475,6 +4478,11 @@ export function BeatsUniverseSection() {
                                               : ''}
                                           </p>
                                         </div>
+                                        {getSongPlaybackBadge(song, failedYoutubeSet) === 'PREVIEW' && (
+                                          <p className="text-[10px] font-medium text-[#F5B041]/90 truncate mt-0.5">
+                                            Exact full version not found - playing preview
+                                          </p>
+                                        )}
                                       </div>
                                     </button>
 
@@ -5734,6 +5742,11 @@ export function BeatsUniverseSection() {
                                             <span className="text-zinc-400"> · {listensLabel}</span>
                                           )}
                                         </p>
+                                        {lengthKind === 'preview' && (
+                                          <p className="text-[10px] font-medium text-[#F5B041]/90 truncate mt-0.5">
+                                            Exact full version not found - playing preview
+                                          </p>
+                                        )}
                                       </div>
                                     </div>
 
@@ -6880,6 +6893,11 @@ export function BeatsUniverseSection() {
                                         <span className="text-zinc-400"> · {listensLabel}</span>
                                       )}
                                     </p>
+                                    {lengthKind === 'preview' && (
+                                      <p className="text-[10px] font-medium text-[#F5B041]/90 truncate mt-0.5">
+                                        Exact full version not found - playing preview
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
 

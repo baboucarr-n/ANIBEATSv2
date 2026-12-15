@@ -199,7 +199,8 @@ export function BeatsBottomPlayerBar({
   const isPreviewMode = Boolean(
     hasTrack &&
       !isAudioOnlyLibraryTrack &&
-      (snapshot.anibeatsSource === 'spotify-preview' ||
+      (snapshot.exactFullNotFound ||
+        snapshot.anibeatsSource === 'spotify-preview' ||
         (!snapshot.youtubeVideoId && !snapshot.mp3Url && Boolean(snapshot.previewUrl)))
   );
   const isFullSongMode = Boolean(
@@ -595,6 +596,11 @@ export function BeatsBottomPlayerBar({
                     </span>
                   )}
                 </div>
+              )}
+              {hasTrack && !isPodcast && !isAudiobook && isPreviewMode && (
+                <p className="mt-0.5 text-[10px] font-medium text-[#F5B041] truncate">
+                  Exact full version not found - playing preview
+                </p>
               )}
               {isAudiobook && snapshot.audiobookBook && snapshot.audiobookChapter && (
                 <p className="mt-0.5 text-[10px] text-zinc-400 truncate">
@@ -1209,6 +1215,11 @@ export function BeatsBottomPlayerBar({
             </button>
           </div>
         </div>
+        {hasTrack && !isPodcast && !isAudiobook && isPreviewMode && (
+          <p className="text-center text-[10px] text-zinc-400 pt-1 truncate">
+            Full version not found for exact match
+          </p>
+        )}
       </div>
     </div>
   );

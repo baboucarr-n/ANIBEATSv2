@@ -1,11 +1,36 @@
 import { YOUTUBE_ROOMS_CATALOG } from '../data/youtubeRoomsCatalog';
 
+const REJECTED_CATALOG_KEYWORDS_RE =
+  /\b(cover|remix|karaoke|instrumental|sped[\s-]?up|slowed|tiktok|tutorial|reaction|live\s+cover|tribute)\b/i;
+
 function norm(val: string): string {
   return (val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/\([^)]*(feat|ft\.|with|official|remix|live|version)[^)]*\)/gi, ' ')
-    .replace(/\s+(feat\.?|ft\.?)\s+.+$/i, '')
-    .replace(/[^a-z0-9]/g, '');
+    .replace(
+      /\(([^)]*\b(?:feat\.?|ft\.?|featuring|official(?:\s+(?:music\s+)?(?:video|audio|lyric(?:\s+video)?|visualizer))?|lyrics?|audio|visualizer)\b[^)]*)\)/gi,
+      ' '
+    )
+    .replace(
+      /\[([^\]]*\b(?:feat\.?|ft\.?|featuring|official(?:\s+(?:music\s+)?(?:video|audio|lyric(?:\s+video)?|visualizer))?|lyrics?|audio|visualizer)\b[^\]]*)\]/gi,
+      ' '
+    )
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^-–—|]+/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeRegExp(val: string): string {
+  return val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasWholeWordPhrase(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  if (haystack === needle) return true;
+  const re = new RegExp(`(?:^|\\s)${escapeRegExp(needle)}(?:\\s|$)`);
+  return re.test(haystack);
 }
 
 function makeKey(title: string, artist: string): string {
@@ -21,7 +46,11 @@ function getClientCatalogMap(): Map<string, string> {
     for (const song of list) {
       const yt = (song as { youtubeVideoId?: string; youtube_id?: string }).youtubeVideoId ||
         (song as { youtubeVideoId?: string; youtube_id?: string }).youtube_id;
-      if (yt && /^[a-zA-Z0-9_-]{11}$/.test(yt.trim())) {
+      if (
+        yt &&
+        /^[a-zA-Z0-9_-]{11}$/.test(yt.trim()) &&
+        !REJECTED_CATALOG_KEYWORDS_RE.test(song.title || '')
+      ) {
         catalogMap.set(makeKey(song.title, song.artist), yt.trim());
       }
     }
@@ -42,14 +71,9 @@ export function findClientCatalogYoutubeId(title: string, artist: string): strin
   for (const [key, yt] of map.entries()) {
     const [catArtist, catTitle] = key.split('::');
     if (!catArtist || !catTitle) continue;
-    const titleMatches =
-      catTitle === targetTitleNorm ||
-      catTitle.includes(targetTitleNorm) ||
-      targetTitleNorm.includes(catTitle);
+    const titleMatches = catTitle === targetTitleNorm;
     const artistMatches =
-      catArtist === targetArtistNorm ||
-      catArtist.includes(targetArtistNorm) ||
-      targetArtistNorm.includes(catArtist);
+      catArtist === targetArtistNorm || hasWholeWordPhrase(catArtist, targetArtistNorm);
     if (titleMatches && artistMatches) {
       return yt;
     }

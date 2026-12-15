@@ -73,7 +73,10 @@ import {
   type CachedUnifiedPlayResponse,
   type CachedUnifiedSourceKey,
 } from '../../utils/beatsClientCache';
-import { resolveYoutubeIdInBrowser } from '../../utils/browserMusicApi';
+import {
+  markTrackResolvedExactPreview,
+  resolveYoutubeIdInBrowser,
+} from '../../utils/browserMusicApi';
 import { fetchPodcastChaptersTranscriptInBrowser } from '../../utils/browserPodcastsApi';
 import type {
   PodcastContinueItem,
@@ -136,6 +139,7 @@ export interface BeatsPlayerSnapshot {
   status: OrbPlaybackStatus;
   playbackMessage?: string | null;
   playbackSourceLabel?: string | null;
+  exactFullNotFound?: boolean;
   resolvedSourceKey?: UnifiedClientSourceKey | 'mp3';
   playbackFailed?: boolean;
   audioQuality: AudioQualityMode;
@@ -301,6 +305,7 @@ function areSnapshotsEqual(a: BeatsPlayerSnapshot | null, b: BeatsPlayerSnapshot
     a.status !== b.status ||
     a.playbackMessage !== b.playbackMessage ||
     a.playbackSourceLabel !== b.playbackSourceLabel ||
+    a.exactFullNotFound !== b.exactFullNotFound ||
     a.resolvedSourceKey !== b.resolvedSourceKey ||
     a.playbackFailed !== b.playbackFailed ||
     a.audioQuality !== b.audioQuality ||
@@ -635,6 +640,9 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
     const [manualStatusMessage, setManualStatusMessage] = useState<string | null>(null);
     const [statusPhaseMessage, setStatusPhaseMessage] = useState<string | null>(null);
     const [playbackSourceLabel, setPlaybackSourceLabel] = useState<string | null>(null);
+    const [exactFullNotFound, setExactFullNotFound] = useState(false);
+    const exactFullNotFoundRef = useRef(false);
+    exactFullNotFoundRef.current = exactFullNotFound;
     const [resolvedSourceKey, setResolvedSourceKey] = useState<UnifiedClientSourceKey | 'mp3' | undefined>(undefined);
     const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>('');
     const [audioQuality, setAudioQuality] = useState<AudioQualityMode>(() => getSavedAudioQuality());
@@ -1451,7 +1459,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           liveSongSnapshot.title,
           liveSongSnapshot.artist,
           undefined,
-          failedIds
+          failedIds,
+          liveSongSnapshot.durationSec
         )
           .then((resolved) => {
             if (!resolved?.videoId) return;
@@ -1524,6 +1533,11 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
 
         const audio = mp3AudioRef.current;
         if (fallbackPreview && audio) {
+          const songTitle = liveSongSnapshot?.title || trackSnapshot?.title || '';
+          const songArtist = liveSongSnapshot?.artist || trackSnapshot?.artist || '';
+          if (songTitle && songArtist) {
+            markTrackResolvedExactPreview(songTitle, songArtist);
+          }
           stopOtherSources('anibeats');
           activeModeRef.current = 'anibeats';
           setActiveMode('anibeats');
@@ -1532,7 +1546,9 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           spotifyUsingPreviewRef.current = false;
           setSpotifyUsingPreview(false);
           setPlaybackFailed(false);
-          setManualStatusMessage('Trying another source...');
+          setExactFullNotFound(true);
+          setPlaybackSourceLabel('PREVIEW - 30S');
+          setManualStatusMessage('Exact full version not found - playing preview');
           setAudioNotice(null);
           audio.volume = mutedRef.current ? 0 : volumeRef.current;
           if (audio.src !== fallbackPreview) {
@@ -1666,11 +1682,15 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           setStatus('loading');
           const excludeArr = Array.from(failedYoutubeIdsRef.current).slice(-12);
           const expectedId = targetTrackKey;
+          const targetDurSec =
+            curLive?.durationSec ||
+            (curTrack?.durationMs ? Math.round(curTrack.durationMs / 1000) : undefined);
           void resolveYoutubeIdInBrowser(
             targetTitle,
             targetArtist,
             undefined,
-            excludeArr
+            excludeArr,
+            targetDurSec
           )
             .then((browserRes) => {
               if (!browserRes?.videoId) return null;
@@ -2002,37 +2022,27 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
     startHiddenYoutubeAudioRef.current = startHiddenYoutubeAudio;
 
     const autoSwitchPreviewToYoutubeFull = useCallback(() => {
+      if (exactFullNotFoundRef.current || currentUnifiedMetaRef.current?.res.exactFullNotFound) {
+        return;
+      }
       const curLive = activeLiveSongRef.current;
       const curTrack = activeTrackRef.current;
       const songTitle = curLive?.title || curTrack?.title;
       const songArtist = curLive?.artist || curTrack?.artist;
-      if (!songTitle) {
-        handleNextRef.current(true);
+      const targetDurSec =
+        curLive?.durationSec ||
+        (curTrack?.durationMs ? Math.round(curTrack.durationMs / 1000) : undefined);
+      if (!songTitle || !targetDurSec || targetDurSec <= 0) {
         return;
       }
 
-      setManualStatusMessage('Trying full version...');
-      const knownYt =
-        (curLive?.youtube_id &&
-        isValidYoutubeVideoId(curLive.youtube_id) &&
-        !failedYoutubeIdsRef.current.has(curLive.youtube_id.trim())
-          ? curLive.youtube_id.trim()
-          : undefined) ||
-        findClientCatalogYoutubeId(songTitle, songArtist || '');
-
-      if (knownYt && isValidYoutubeVideoId(knownYt) && !failedYoutubeIdsRef.current.has(knownYt)) {
-        const item = curLive
-          ? liveSongToSonicItem({ ...curLive, youtube_id: knownYt })
-          : (curTrack || EMPTY_ORB_TRACK);
-        startHiddenYoutubeAudio(item, knownYt, true, false, Boolean(curLive), 'anibeats');
-        return;
-      }
-
+      setManualStatusMessage('Checking exact full version...');
       void resolveYoutubeIdInBrowser(
         songTitle,
         songArtist || '',
         undefined,
-        Array.from(failedYoutubeIdsRef.current)
+        Array.from(failedYoutubeIdsRef.current),
+        targetDurSec
       )
         .then((res) => {
           if (
@@ -2047,15 +2057,24 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                   youtube_id_alts: res.alts,
                 })
               : (curTrack || EMPTY_ORB_TRACK);
+            setExactFullNotFound(false);
             startHiddenYoutubeAudio(item, res.videoId, true, false, Boolean(curLive), 'anibeats');
           } else {
-            setManualStatusMessage('Trying full version...');
-            handleNextRef.current(true);
+            if (songArtist) {
+              markTrackResolvedExactPreview(songTitle, songArtist);
+            }
+            setExactFullNotFound(true);
+            setPlaybackSourceLabel('PREVIEW - 30S');
+            setManualStatusMessage(null);
           }
         })
         .catch(() => {
-          setManualStatusMessage('Trying full version...');
-          handleNextRef.current(true);
+          if (songArtist) {
+            markTrackResolvedExactPreview(songTitle, songArtist);
+          }
+          setExactFullNotFound(true);
+          setPlaybackSourceLabel('PREVIEW - 30S');
+          setManualStatusMessage(null);
         });
     }, [startHiddenYoutubeAudio]);
 
@@ -2072,6 +2091,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
         songId?: string;
         playlistId?: string;
         durationMsHint?: number;
+        isFreeLibraryPocket?: boolean;
         autoPlay: boolean;
         excludeSources?: UnifiedClientSourceKey[];
         preserveLiveSong?: boolean;
@@ -2111,6 +2131,9 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             setResolvedStreamUrl(target.streamUrl);
             setResolvedSourceKey(standby.res.source);
             setPlaybackSourceLabel(standby.res.sourceLabel);
+            setExactFullNotFound(
+              Boolean(standby.res.exactFullNotFound || standby.res.isPreview || standby.res.source === 'preview')
+            );
             setActiveBitrateKbps(standby.bitrateKbps);
             setPlaybackFailed(false);
             setManualStatusMessage(null);
@@ -2184,6 +2207,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
         setResolvedStreamUrl('');
         setResolvedSourceKey(undefined);
         setPlaybackSourceLabel(null);
+        setExactFullNotFound(false);
         setActiveBitrateKbps(undefined);
         currentUnifiedMetaRef.current = null;
         loadingStartMsRef.current = params.autoPlay ? Date.now() : null;
@@ -2287,6 +2311,11 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             previewUrl: params.previewUrl,
             songId: params.songId,
             playlistId: params.playlistId,
+            durationSec:
+              params.durationMsHint && params.durationMsHint > 0
+                ? Math.round(params.durationMsHint / 1000)
+                : undefined,
+            isFreeLibraryPocket: params.isFreeLibraryPocket,
             quality: qualityPref,
             excludeSources: params.excludeSources,
           });
@@ -2387,6 +2416,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           setResolvedStreamUrl(streamUrl);
           setResolvedSourceKey(resolved.source);
           setPlaybackSourceLabel(isPreview ? 'PREVIEW - 30S' : resolved.sourceLabel);
+          setExactFullNotFound(Boolean(resolved.exactFullNotFound || isPreview));
           setActiveBitrateKbps(bitrateKbps);
           if (resolved.durationSec && resolved.durationSec > 0) {
             setDurationMs(resolved.durationSec * 1000);
@@ -3192,6 +3222,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           songId: song.id,
           playlistId: extractVaultPlaylistIdFromSongId(song.id),
           durationMsHint: song.durationSec ? song.durationSec * 1000 : 0,
+          isFreeLibraryPocket: Boolean(song.isFreeLibraryPocket),
           autoPlay,
           preserveLiveSong: true,
           onFallback: () => {
@@ -4870,6 +4901,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           previewUrl?: string;
           songId?: string;
           playlistId?: string;
+          durationSec?: number;
+          isFreeLibraryPocket?: boolean;
           coverUrl?: string;
         },
         bufferOnStandbyDeck: boolean
@@ -4885,6 +4918,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
           previewUrl: item.previewUrl,
           songId: item.songId,
           playlistId: item.playlistId,
+          durationSec: item.durationSec,
+          isFreeLibraryPocket: item.isFreeLibraryPocket,
           quality: audioQualityRef.current,
           preload: true,
         })
@@ -4970,6 +5005,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
               previewUrl: nextSong.preview_url,
               songId: nextSong.id,
               playlistId: extractVaultPlaylistIdFromSongId(nextSong.id),
+              durationSec: nextSong.durationSec,
+              isFreeLibraryPocket: Boolean(nextSong.isFreeLibraryPocket),
               coverUrl: nextSong.cover_url,
             },
             offset === 1
@@ -5003,6 +5040,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
               artist: nextTrack.artist,
               room: nextTrack.roomKey,
               youtubeId: nextTrack.youtubeVideoId,
+              durationSec: nextTrack.durationMs ? Math.round(nextTrack.durationMs / 1000) : undefined,
               coverUrl: nextTrack.artworkUrl,
             },
             offset === 1
@@ -5052,6 +5090,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
             previewUrl: song.preview_url,
             songId: song.id,
             playlistId: extractVaultPlaylistIdFromSongId(song.id),
+            durationSec: song.durationSec,
             coverUrl: song.cover_url,
           },
           !hasActiveSession
@@ -5096,6 +5135,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                 previewUrl: song.preview_url,
                 songId: song.id,
                 playlistId: extractVaultPlaylistIdFromSongId(song.id),
+                durationSec: song.durationSec,
                 coverUrl: song.cover_url,
               },
               idx === 0 && !hasActiveSession
@@ -5869,6 +5909,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
               : null
           : null,
         playbackSourceLabel: hasActiveSong ? playbackSourceLabel : null,
+        exactFullNotFound: hasActiveSong ? exactFullNotFound : false,
         resolvedSourceKey: hasActiveSong ? resolvedSourceKey : undefined,
         playbackFailed: hasActiveSong ? playbackFailed : false,
         audioQuality,
@@ -6020,6 +6061,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
       onStateChange,
       playbackFailed,
       playbackRate,
+      exactFullNotFound,
       playbackSourceLabel,
       podcastClipRange,
       podcastQueue,
@@ -6363,7 +6405,7 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
               ? anibeatsSource === 'youtube-audio'
                 ? 'ANIBEATS Play · Bottom Player Audio'
                 : anibeatsSource === 'spotify-preview'
-                  ? 'ANIBEATS Play · Spotify 30s Preview'
+                  ? 'PREVIEW - 30S · Exact full version not found - playing preview'
                   : anibeatsSource === 'mp3'
                     ? 'ANIBEATS Play · Track Audio'
                     : 'Track Audio Unavailable'
@@ -6527,6 +6569,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
 
               if (
                 isPreviewTrack &&
+                !exactFullNotFoundRef.current &&
+                !currentUnifiedMetaRef.current?.res.exactFullNotFound &&
                 audio.currentTime >= 28 &&
                 !trackEndedHandledRef.current &&
                 !activeAudiobookRef.current &&
@@ -6591,6 +6635,8 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
 
               if (
                 isPreviewTrack &&
+                !exactFullNotFoundRef.current &&
+                !currentUnifiedMetaRef.current?.res.exactFullNotFound &&
                 !activeAudiobookRef.current &&
                 !activePodcastEpisodeRef.current &&
                 (activeLiveSongRef.current || activeTrackRef.current)
@@ -7212,27 +7258,34 @@ export const BeatsSonicPlayer = forwardRef<BeatsSonicPlayerHandle, BeatsSonicPla
                 </div>
 
                 {/* Footer status */}
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDockExpanded((v) => !v);
-                      setQueueOpen(false);
-                    }}
-                    className="font-data text-[11px] text-[#8E8B84] hover:text-white transition-colors cursor-pointer text-left truncate"
-                  >
-                    {footerStatusText}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDockExpanded((v) => !v);
-                      setQueueOpen(false);
-                    }}
-                    className="sm:hidden font-data text-[10px] uppercase tracking-wider text-[#EA843D] cursor-pointer"
-                  >
-                    Audio Lab
-                  </button>
+                <div className="space-y-1 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDockExpanded((v) => !v);
+                        setQueueOpen(false);
+                      }}
+                      className="font-data text-[11px] text-[#8E8B84] hover:text-white transition-colors cursor-pointer text-left truncate"
+                    >
+                      {footerStatusText}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDockExpanded((v) => !v);
+                        setQueueOpen(false);
+                      }}
+                      className="sm:hidden font-data text-[10px] uppercase tracking-wider text-[#EA843D] cursor-pointer"
+                    >
+                      Audio Lab
+                    </button>
+                  </div>
+                  {anibeatsSource === 'spotify-preview' && !isPodcastMode && !isAudiobookMode && (
+                    <p className="text-[10px] text-zinc-400">
+                      Full version not found for exact match
+                    </p>
+                  )}
                 </div>
               </div>
 

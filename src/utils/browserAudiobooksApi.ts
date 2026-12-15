@@ -75,7 +75,6 @@ interface ArchiveFileEntry {
 }
 
 const memoryAbCache = new Map<string, { exp: number; data: unknown }>();
-let lvJsonpSeq = 0;
 
 function readAbCache<T>(key: string): T | null {
   const fullKey = `${BROWSER_AB_CACHE_PREFIX}${key}`;
@@ -310,66 +309,6 @@ function deduplicateBooks(books: AudiobookSummary[]): AudiobookSummary[] {
   return out;
 }
 
-function fetchLibriVoxJsonp(params: Record<string, string | number>, timeoutMs = 2600): Promise<LibriVoxRawBook[]> {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return Promise.resolve([]);
-  }
-  return new Promise((resolve) => {
-    const cbName = `__anibeatsLvCb_${Date.now()}_${++lvJsonpSeq}`;
-    const win = window as unknown as Record<string, unknown>;
-    let settled = false;
-    const script = document.createElement('script');
-
-    const cleanup = () => {
-      try {
-        delete win[cbName];
-      } catch {
-        win[cbName] = undefined;
-      }
-      if (script.parentNode) script.parentNode.removeChild(script);
-    };
-
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve([]);
-    }, timeoutMs);
-
-    win[cbName] = (payload: { books?: LibriVoxRawBook[] | Record<string, LibriVoxRawBook> }) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      cleanup();
-      const rawBooks = payload?.books;
-      if (Array.isArray(rawBooks)) {
-        resolve(rawBooks);
-      } else if (rawBooks && typeof rawBooks === 'object') {
-        resolve(Object.values(rawBooks));
-      } else {
-        resolve([]);
-      }
-    };
-
-    script.onerror = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      cleanup();
-      resolve([]);
-    };
-
-    const sp = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== '' && v !== undefined && v !== null) sp.set(k, String(v));
-    }
-    sp.set('format', 'jsonp');
-    sp.set('callback', cbName);
-    script.src = `${LIBRIVOX_BASE}?${sp.toString()}`;
-    script.async = true;
-    (document.head || document.body || document.documentElement).appendChild(script);
-  });
-}
 
 async function fetchLibriVoxViaAllOrigins(
   params: Record<string, string | number>,
@@ -446,14 +385,7 @@ async function fetchLibriVoxBooksInBrowser(
   params: Record<string, string | number>,
   signal?: AbortSignal
 ): Promise<AudiobookSummary[]> {
-  const [jsonpRes, proxyRes] = await Promise.allSettled([
-    fetchLibriVoxJsonp(params, 2600),
-    fetchLibriVoxViaAllOrigins(params, 2400, signal),
-  ]);
-  const rawList: LibriVoxRawBook[] = [
-    ...(jsonpRes.status === 'fulfilled' ? jsonpRes.value : []),
-    ...(proxyRes.status === 'fulfilled' ? proxyRes.value : []),
-  ];
+  const rawList = await fetchLibriVoxViaAllOrigins(params, 3200, signal);
   return deduplicateBooks(
     rawList.map(mapLibriVoxRawBook).filter((b): b is AudiobookSummary => Boolean(b))
   );
@@ -729,7 +661,7 @@ export async function fetchAudiobookDetailInBrowser(
 
   if (!iaId && cleanId.startsWith('lv:')) {
     const lvNumeric = cleanId.slice(3);
-    const list = await fetchLibriVoxJsonp({ id: lvNumeric, extended: 1 }, 2600);
+    const list = await fetchLibriVoxViaAllOrigins({ id: lvNumeric, extended: 1 }, 3000);
     lvBook = list[0];
     if (lvBook?.url_iarchive) {
       iaId = extractArchiveIdentifier(lvBook.url_iarchive);

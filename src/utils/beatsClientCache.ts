@@ -36,11 +36,12 @@ export interface CachedUnifiedPlayResponse {
   artworkUrl?: string;
   durationSec?: number;
   cached?: boolean;
+  exactFullNotFound?: boolean;
 }
 
-const CACHE_PREFIX = 'anibeats:cache:v1:';
+const CACHE_PREFIX = 'anibeats:cache:v2:';
 const QUALITY_STORAGE_KEY = 'anibeats:audio-quality:v1';
-const PLAYED_SONGS_STORAGE_KEY = 'anibeats:played-songs:v1';
+const PLAYED_SONGS_STORAGE_KEY = 'anibeats:played-songs:v2';
 const MAX_PLAYED_SONGS_CACHE = 50;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -402,6 +403,8 @@ export function resolveUnifiedPlayWithSessionCache(params: {
   previewUrl?: string;
   songId?: string;
   playlistId?: string;
+  durationSec?: number;
+  isFreeLibraryPocket?: boolean;
   quality: AudioQualityMode;
   preload?: boolean;
   excludeSources?: CachedUnifiedSourceKey[];
@@ -429,20 +432,6 @@ export function resolveUnifiedPlayWithSessionCache(params: {
     return activePromise;
   }
 
-  const query = new URLSearchParams();
-  query.set('title', params.title);
-  query.set('artist', params.artist);
-  if (params.room) query.set('room', params.room);
-  if (params.vibe) query.set('vibe', params.vibe);
-  if (params.youtubeId) query.set('youtubeId', params.youtubeId);
-  if (params.songId) query.set('songId', params.songId);
-  if (params.playlistId) query.set('playlistId', params.playlistId);
-  query.set('quality', params.quality);
-  if (params.preload) query.set('preload', '1');
-  if (params.excludeSources?.length) {
-    query.set('exclude', params.excludeSources.join(','));
-  }
-
   const promise = (async (): Promise<CachedUnifiedPlayResponse | null> => {
     // 100% Pure Browser playback priority (zero backend / Vercel):
     // 1) Audius -> 2) Jamendo (VITE_JAMENDO_CLIENT_ID) -> 3) YouTube Music full audio -> 4) 30s Preview fallback
@@ -453,11 +442,13 @@ export function resolveUnifiedPlayWithSessionCache(params: {
       youtubeId: params.youtubeId,
       audioUrl: params.audioUrl,
       previewUrl: params.previewUrl,
+      durationSec: params.durationSec,
+      isFreeLibraryPocket: params.isFreeLibraryPocket,
       quality: params.quality,
       excludeSources: params.excludeSources,
       skipNetworkYtResolve: Boolean(params.preload),
     });
-    if (browserData?.url && !hasExcludes) {
+    if (browserData?.url && !hasExcludes && (!params.preload || !browserData.isPreview)) {
       setCachedPlayResolution(songKey, browserData);
     }
     return browserData;

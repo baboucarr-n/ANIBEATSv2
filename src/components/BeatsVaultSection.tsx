@@ -636,6 +636,11 @@ export function BeatsVaultPlaylistView({
                         {track.artist}
                       </p>
                     </div>
+                    {playbackBadge === 'PREVIEW' && (
+                      <p className="text-[10px] font-medium text-[#F5B041]/90 truncate mt-0.5">
+                        Exact full version not found - playing preview
+                      </p>
+                    )}
                   </div>
                 </div>
 

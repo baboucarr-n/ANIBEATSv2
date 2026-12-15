@@ -158,6 +158,11 @@ export function CatalogTrackRowsList({
                       {track.artist}
                     </p>
                   </div>
+                  {getSongPlaybackBadge(track) === 'PREVIEW' && (
+                    <p className="text-[10px] font-medium text-[#F5B041]/90 truncate mt-0.5">
+                      Exact full version not found - playing preview
+                    </p>
+                  )}
                 </div>
               </div>
 
