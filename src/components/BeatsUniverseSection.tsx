@@ -4188,7 +4188,7 @@ export function BeatsUniverseSection() {
     <section
       id="beats-universe"
       aria-labelledby="beats-universe-heading"
-      className="min-h-screen lg:h-dvh overflow-x-hidden lg:overflow-hidden bg-[#050507] text-[#F4F2EE] flex flex-col"
+      className="min-h-screen lg:h-dvh overflow-x-hidden lg:overflow-hidden bg-[#050507] text-[#F4F2EE] flex flex-col pb-[76px] lg:pb-[84px]"
     >
       {/* =================================================================
           1. TOP: FULL-WIDTH AFRICAN WOVEN PATTERN MARQUEE STRIP (BREATHES ONLY WHILE PLAYING)
@@ -5064,7 +5064,7 @@ export function BeatsUniverseSection() {
         {/* CENTER = LOBBY -> ROOM (ONLY PLACE THAT SCROLLS, STAYS SHORT) */}
         <div
           ref={centerScrollRef}
-          className="flex-1 min-w-0 lg:h-full overflow-y-auto overflow-x-hidden bg-[#050507] px-3 sm:px-5 lg:px-7 py-5 pb-28 sm:pb-24 lg:pb-12"
+          className="flex-1 min-w-0 lg:h-full overflow-y-auto overflow-x-hidden bg-[#050507] px-3 sm:px-5 lg:px-7 py-5 pb-24 lg:pb-12"
         >
           <div className="max-w-[1380px] mx-auto">
             <AnimatePresence mode="wait">

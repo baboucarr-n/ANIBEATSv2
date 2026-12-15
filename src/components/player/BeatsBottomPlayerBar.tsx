@@ -215,7 +215,7 @@ export function BeatsBottomPlayerBar({
   );
 
   return (
-    <div className="sticky bottom-0 z-30 relative w-full bg-[#07070A]/96 backdrop-blur-md text-[#F4F2EE] border-t border-white/10 shadow-[0_-20px_52px_-12px_rgba(0,0,0,0.8)]">
+    <div className="fixed bottom-0 left-0 right-0 z-50 w-full bg-[#07070A]/96 backdrop-blur-md text-[#F4F2EE] border-t border-white/10 shadow-[0_-20px_52px_-12px_rgba(0,0,0,0.8)] pb-[env(safe-area-inset-bottom)]">
       {/* Thin animated orange loading bar at top edge while buffering */}
       {hasTrack && (snapshot.status === 'loading' || snapshot.isBuffering) && (
         <div
@@ -270,6 +270,10 @@ export function BeatsBottomPlayerBar({
           open={lyricsOpen}
           title={shownTitle}
           artist={shownArtist}
+          albumName={snapshot.displayCollection}
+          durationSec={
+            snapshot.durationMs > 0 ? Math.round(snapshot.durationMs / 1000) : undefined
+          }
           youtubeId={snapshot.youtubeVideoId}
           positionMs={snapshot.positionMs}
           canSeek={snapshot.canSeek}
@@ -510,15 +514,15 @@ export function BeatsBottomPlayerBar({
       ) : null}
 
       {/* Main Bottom Transport Bar */}
-      <div className="px-3 sm:px-5 lg:px-6 py-2 sm:py-2.5">
-        <div className="max-w-[1440px] mx-auto flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-stretch md:items-center justify-between gap-2 md:gap-3 lg:gap-5">
+      <div className="h-[72px] md:h-auto px-3 sm:px-5 lg:px-6 py-1.5 md:py-2.5 flex flex-col justify-center">
+        <div className="max-w-[1440px] w-full mx-auto flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-stretch md:items-center justify-between gap-1 md:gap-3 lg:gap-5">
           {/* Left: Current Track Thumbnail + Title + Artist + Favorite (+ Compact Mobile Play/Next) */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 w-full md:w-auto lg:w-[270px] shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 w-full md:w-auto lg:w-[270px] shrink-0">
             <button
               type="button"
               onClick={onJumpToOrb}
               aria-label="Jump to 3D Sonic Orb player"
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden bg-[#121216] border border-white/12 shrink-0 cursor-pointer hover:border-[#EA843D] transition-colors flex items-center justify-center"
+              className="w-9 h-9 md:w-11 md:h-11 rounded-lg overflow-hidden bg-[#121216] border border-white/12 shrink-0 cursor-pointer hover:border-[#EA843D] transition-colors flex items-center justify-center"
             >
               {hasTrack && artworkSrc ? (
                 <img
@@ -598,19 +602,19 @@ export function BeatsBottomPlayerBar({
                 </div>
               )}
               {hasTrack && !isPodcast && !isAudiobook && isPreviewMode && (
-                <p className="mt-0.5 text-[10px] font-medium text-[#F5B041] truncate">
+                <p className="hidden md:block mt-0.5 text-[10px] font-medium text-[#F5B041] truncate">
                   Exact full version not found - playing preview
                 </p>
               )}
               {isAudiobook && snapshot.audiobookBook && snapshot.audiobookChapter && (
-                <p className="mt-0.5 text-[10px] text-zinc-400 truncate">
+                <p className="hidden md:block mt-0.5 text-[10px] text-zinc-400 truncate">
                   {snapshot.playbackSourceLabel || 'LibriVox Public Domain'} · Ch{' '}
                   {(snapshot.audiobookChapterIndex ?? 0) + 1}/{snapshot.audiobookBook.chapters.length}{' '}
                   · {snapshot.audiobookChapter.title}
                 </p>
               )}
               {isPodcast && snapshot.podcastEpisode && (
-                <p className="mt-0.5 text-[10px] text-zinc-400 truncate">
+                <p className="hidden md:block mt-0.5 text-[10px] text-zinc-400 truncate">
                   {snapshot.playbackSourceLabel || 'Playing via RSS'} ·{' '}
                   {snapshot.podcastEpisode.podcastTitle} · {snapshot.podcastEpisode.podcastAuthor}
                 </p>
@@ -690,7 +694,7 @@ export function BeatsBottomPlayerBar({
                 onClick={() => onToggleFavorite(activeTrackId)}
                 aria-pressed={isFavorite}
                 aria-label={isFavorite ? 'Remove current track from favorites' : 'Save current track to favorites'}
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                className={`hidden md:inline-flex w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center shrink-0 cursor-pointer transition-colors ${
                   isFavorite
                     ? 'text-[#EA843D]'
                     : 'text-zinc-500 hover:text-white'
@@ -700,22 +704,19 @@ export function BeatsBottomPlayerBar({
               </button>
             )}
 
-            {/* Mobile-only compact transport (Cover + Title + Play + Next fit cleanly on 320px/375px) */}
-            <div className="flex md:hidden items-center gap-1 shrink-0">
-              {hasTrack && !isPodcast && !isAudiobook && onPopCurrent && (
+            {/* Mobile-only compact transport (Cover + Title + Play + Next + Lyrics + Queue fit cleanly on 375px within 72px height) */}
+            <div className="flex md:hidden items-center gap-0.5 shrink-0">
+              {hasTrack && !isPodcast && !isAudiobook && (
                 <button
                   type="button"
-                  onClick={onPopCurrent}
-                  disabled={isPoppingCurrent}
-                  aria-pressed={isPoppedCurrent}
-                  aria-label={isPoppedCurrent ? `Un-POP ${shownTitle}` : `POP ${shownTitle}`}
-                  className={`w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors border ${
-                    isPoppedCurrent
-                      ? 'bg-[#EA843D] text-[#050507] border-[#EA843D]'
-                      : 'bg-white/[0.06] text-[#EA843D] border-white/10'
+                  onClick={onToggleLyrics}
+                  aria-expanded={lyricsOpen}
+                  aria-label="Toggle song lyrics"
+                  className={`w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                    lyricsOpen ? 'text-[#EA843D]' : 'text-zinc-300'
                   }`}
                 >
-                  <Flame className="w-3.5 h-3.5" />
+                  <Mic2 className="w-3.5 h-3.5" />
                 </button>
               )}
 
@@ -724,7 +725,7 @@ export function BeatsBottomPlayerBar({
                 onClick={onTogglePlay}
                 disabled={!hasTrack}
                 aria-label={snapshot.status === 'playing' ? 'Pause playback' : 'Play current track'}
-                className="w-9 h-9 rounded-full bg-white hover:bg-[#EA843D] text-[#08080A] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors active:scale-95"
+                className="w-8 h-8 rounded-full bg-white hover:bg-[#EA843D] text-[#08080A] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors active:scale-95"
               >
                 {hasTrack && snapshot.status === 'loading' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -740,9 +741,9 @@ export function BeatsBottomPlayerBar({
                 onClick={onNext}
                 disabled={!hasTrack}
                 aria-label="Next track"
-                className="w-8 h-8 rounded-full inline-flex items-center justify-center text-white hover:text-[#EA843D] cursor-pointer disabled:opacity-40 transition-colors"
+                className="w-7 h-7 rounded-full inline-flex items-center justify-center text-white hover:text-[#EA843D] cursor-pointer disabled:opacity-40 transition-colors"
               >
-                <SkipForward className="w-4 h-4 fill-current" />
+                <SkipForward className="w-3.5 h-3.5 fill-current" />
               </button>
 
               <button
@@ -750,11 +751,11 @@ export function BeatsBottomPlayerBar({
                 onClick={onToggleQueueDrawer}
                 aria-expanded={queueDrawerOpen}
                 aria-label="Toggle BEATS listening queue"
-                className={`w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                className={`w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
                   queueDrawerOpen ? 'text-[#EA843D]' : 'text-zinc-300'
                 }`}
               >
-                <ListMusic className="w-4 h-4" />
+                <ListMusic className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -1216,7 +1217,7 @@ export function BeatsBottomPlayerBar({
           </div>
         </div>
         {hasTrack && !isPodcast && !isAudiobook && isPreviewMode && (
-          <p className="text-center text-[10px] text-zinc-400 pt-1 truncate">
+          <p className="hidden md:block text-center text-[10px] text-zinc-400 pt-1 truncate">
             Full version not found for exact match
           </p>
         )}

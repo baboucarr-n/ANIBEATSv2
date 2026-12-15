@@ -21,13 +21,17 @@ const AUDIUS_DISCOVERY_BASE = 'https://discoveryprovider.audius.co/v1';
 const AUDIUS_APP_NAME = 'ANIBEATS';
 const PIPED_SEARCH_HOSTS = [
   'https://api.piped.private.coffee',
+  'https://pipedapi.in.projectsegfau.lt',
   'https://pipedapi.kavin.rocks',
   'https://pipedapi.adminforge.de',
   'https://pipedapi.leptons.xyz',
-  'https://piped-api.privacy.com.de',
   'https://pipedapi.r4fo.com',
+  'https://pipedapi.moomoo.me',
+  'https://piped-api.privacy.com.de',
 ];
 const INVIDIOUS_SEARCH_HOSTS = [
+  'https://invidious.slipfox.xyz',
+  'https://invidious.projectsegfau.lt',
   'https://inv.nadeko.net',
   'https://invidious.nerdvpn.de',
   'https://invidious.privacyredirect.com',
@@ -203,11 +207,11 @@ export function normalizeStrictTrackField(raw: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(
-      /\(([^)]*\b(?:feat\.?|ft\.?|featuring|official(?:\s+(?:music\s+)?(?:video|audio|lyric(?:\s+video)?|visualizer))?|lyrics?|audio|visualizer|hd|hq|4k)\b[^)]*)\)/gi,
+      /\(([^)]*\b(?:feat\.?|ft\.?|featuring|with|official(?:\s+(?:music\s+)?(?:video|audio|lyric(?:\s+video)?|visualizer))?|lyrics?|audio|visualizer|hd|hq|4k)\b[^)]*)\)/gi,
       ' '
     )
     .replace(
-      /\[([^\]]*\b(?:feat\.?|ft\.?|featuring|official(?:\s+(?:music\s+)?(?:video|audio|lyric(?:\s+video)?|visualizer))?|lyrics?|audio|visualizer|hd|hq|4k)\b[^\]]*)\]/gi,
+      /\[([^\]]*\b(?:feat\.?|ft\.?|featuring|with|official(?:\s+(?:music\s+)?(?:video|audio|lyric(?:\s+video)?|visualizer))?|lyrics?|audio|visualizer|hd|hq|4k)\b[^\]]*)\]/gi,
       ' '
     )
     .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^-–—|]+/gi, ' ')
@@ -218,6 +222,57 @@ export function normalizeStrictTrackField(raw: string): string {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function buildAlternateStrictTitles(rawTitle: string): string[] {
+  const base = cleanText(rawTitle);
+  if (!base) return [];
+  const variants = new Set<string>();
+  const addVariant = (candidate: string) => {
+    const cleaned = candidate.replace(/\s+[-–—]\s*$/, '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    if (normalizeStrictTrackField(cleaned).length === 0) return;
+    variants.add(cleaned);
+  };
+
+  // Strip (feat. ...), [feat. ...], (with ...), [with ...], feat. ...
+  const noFeat = base
+    .replace(/\((?:feat\.?|ft\.?|featuring|with)\s+[^)]*\)/gi, ' ')
+    .replace(/\[(?:feat\.?|ft\.?|featuring|with)\s+[^\]]*\]/gi, ' ')
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^-–—|]+$/gi, ' ')
+    .trim();
+  addVariant(noFeat);
+
+  // Strip release/edition tags: - Single, - EP, (Clean), (Explicit), (Album Version), (Radio Edit)
+  const noReleaseTags = noFeat
+    .replace(/\s*[-–—]\s*(?:single|ep|album\s+version|radio\s+edit|clean|explicit)\b.*$/i, ' ')
+    .replace(
+      /\((?:single|ep|clean|explicit|album\s+version|radio\s+edit|original(?:\s+mix)?|standard\s+version)\)/gi,
+      ' '
+    )
+    .replace(
+      /\[(?:single|ep|clean|explicit|album\s+version|radio\s+edit|original(?:\s+mix)?|standard\s+version)\]/gi,
+      ' '
+    )
+    .trim();
+  addVariant(noReleaseTags);
+
+  // Clean vs Explicit toggle ONLY if original wasn't already stripped
+  if (/\bclean\b/i.test(base) && noReleaseTags) {
+    addVariant(`${noReleaseTags}`);
+  } else if (/\bexplicit\b/i.test(base) && noReleaseTags) {
+    addVariant(`${noReleaseTags}`);
+  }
+
+  // Filter out the exact normalized form of original title unless no other exists, keeping alt variants first
+  const origNorm = normalizeStrictTrackField(base);
+  const out = Array.from(variants);
+  out.sort((a, b) => {
+    const aSame = normalizeStrictTrackField(a) === origNorm ? 1 : 0;
+    const bSame = normalizeStrictTrackField(b) === origNorm ? 1 : 0;
+    return aSame - bSame;
+  });
+  return out;
 }
 
 function escapeRegExpStrict(val: string): string {
@@ -675,7 +730,7 @@ function evaluatePipedCandidateStrict(
   // Rule 5: Prefer channels containing artist name or VEVO / Topic
   let score = 100;
   if (channelMatchesArtist) score += 120;
-  if (isTopic || isVevo) score += 50;
+  if (isTopic || isVevo) score += 80;
   if (/\bofficial\s+audio\b/i.test(rawTitle)) score += 25;
   if (typeof targetDurationSec === 'number' && dur > 0) {
     score -= Math.abs(Math.round(dur) - Math.round(targetDurationSec));
@@ -690,28 +745,31 @@ async function fetchPipedSearchRaw(
   timeoutMs = 2100
 ): Promise<PipedSearchItem[]> {
   if (signal?.aborted) return [];
-  const attempts = PIPED_SEARCH_HOSTS.map(async (host) => {
-    const { signal: reqSignal, cleanup } = combineAbortAndTimeout(timeoutMs, signal);
-    try {
-      const res = await fetch(
-        `${host}/search?q=${encodeURIComponent(query)}&filter=${filter}`,
-        { signal: reqSignal }
-      );
-      if (!res.ok) throw new Error('piped_non_ok');
-      const json = (await res.json()) as { items?: PipedSearchItem[] };
-      if (Array.isArray(json.items) && json.items.length > 0) {
-        return json.items;
+  const results = await Promise.allSettled(
+    PIPED_SEARCH_HOSTS.map(async (host) => {
+      const { signal: reqSignal, cleanup } = combineAbortAndTimeout(timeoutMs, signal);
+      try {
+        const res = await fetch(
+          `${host}/search?q=${encodeURIComponent(query)}&filter=${filter}`,
+          { signal: reqSignal }
+        );
+        if (!res.ok) return [];
+        const json = (await res.json()) as { items?: PipedSearchItem[] };
+        return Array.isArray(json.items) ? json.items : [];
+      } catch {
+        return [];
+      } finally {
+        cleanup();
       }
-      throw new Error('piped_empty');
-    } finally {
-      cleanup();
+    })
+  );
+  const merged: PipedSearchItem[] = [];
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value.length > 0) {
+      merged.push(...r.value);
     }
-  });
-  try {
-    return await Promise.any(attempts);
-  } catch {
-    return [];
   }
+  return merged;
 }
 
 interface InvidiousSearchItem {
@@ -727,38 +785,42 @@ async function fetchInvidiousSearchAsPiped(
   timeoutMs = 2300
 ): Promise<PipedSearchItem[]> {
   if (signal?.aborted) return [];
-  const attempts = INVIDIOUS_SEARCH_HOSTS.map(async (host) => {
-    const { signal: reqSignal, cleanup } = combineAbortAndTimeout(timeoutMs, signal);
-    try {
-      const res = await fetch(
-        `${host}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
-        { signal: reqSignal }
-      );
-      if (!res.ok) throw new Error('invidious_non_ok');
-      const items = (await res.json()) as InvidiousSearchItem[];
-      if (!Array.isArray(items) || items.length === 0) {
-        throw new Error('invidious_empty');
+  const results = await Promise.allSettled(
+    INVIDIOUS_SEARCH_HOSTS.map(async (host) => {
+      const { signal: reqSignal, cleanup } = combineAbortAndTimeout(timeoutMs, signal);
+      try {
+        const res = await fetch(
+          `${host}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,
+          { signal: reqSignal }
+        );
+        if (!res.ok) return [];
+        const items = (await res.json()) as InvidiousSearchItem[];
+        if (!Array.isArray(items) || items.length === 0) return [];
+        return items
+          .filter((it) => isValidYoutubeVideoIdFormat(it.videoId))
+          .slice(0, 12)
+          .map<PipedSearchItem>((it) => ({
+            url: `/watch?v=${it.videoId}`,
+            type: 'stream',
+            title: it.title,
+            uploaderName: it.author,
+            duration: it.lengthSeconds,
+            thumbnail: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
+          }));
+      } catch {
+        return [];
+      } finally {
+        cleanup();
       }
-      return items
-        .filter((it) => isValidYoutubeVideoIdFormat(it.videoId))
-        .slice(0, 12)
-        .map<PipedSearchItem>((it) => ({
-          url: `/watch?v=${it.videoId}`,
-          type: 'stream',
-          title: it.title,
-          uploaderName: it.author,
-          duration: it.lengthSeconds,
-          thumbnail: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
-        }));
-    } finally {
-      cleanup();
+    })
+  );
+  const merged: PipedSearchItem[] = [];
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value.length > 0) {
+      merged.push(...r.value);
     }
-  });
-  try {
-    return await Promise.any(attempts);
-  } catch {
-    return [];
   }
+  return merged;
 }
 
 export async function searchPipedYoutubeInBrowser(
@@ -839,32 +901,28 @@ export async function resolveYoutubeIdInBrowser(
     }
   }
 
-  // 3) Rule 5: Search query MUST be "ARTIST - TITLE official audio"
-  const searchQuery = `${cleanArtist} - ${cleanTitle} official audio`.trim();
-  const [pipedSongsRes, pipedVideosRes, invidiousRes] = await Promise.allSettled([
-    fetchPipedSearchRaw(searchQuery, 'music_songs', signal, 2200),
-    fetchPipedSearchRaw(searchQuery, 'videos', signal, 2200),
-    fetchInvidiousSearchAsPiped(searchQuery, signal, 2400),
-  ]);
-  const items: PipedSearchItem[] = [
-    ...(pipedSongsRes.status === 'fulfilled' ? pipedSongsRes.value : []),
-    ...(pipedVideosRes.status === 'fulfilled' ? pipedVideosRes.value : []),
-    ...(invidiousRes.status === 'fulfilled' ? invidiousRes.value : []),
-  ];
+  // 3) Pass 1: Strict search query "ARTIST - TITLE official audio"
+  const scoreItemsStrict = (
+    items: PipedSearchItem[],
+    evalTitle: string,
+    evalArtist: string
+  ) =>
+    items
+      .map((item) => ({
+        item,
+        vid: extractYoutubeIdFromPipedUrl(item.url),
+        score: evaluatePipedCandidateStrict(item, evalTitle, evalArtist, targetDurationSec),
+      }))
+      .filter(
+        (x): x is { item: PipedSearchItem; vid: string; score: number } =>
+          Boolean(x.vid && isValidYoutubeVideoIdFormat(x.vid) && !excluded.has(x.vid) && x.score > 0)
+      )
+      .sort((a, b) => b.score - a.score);
 
-  const scored = items
-    .map((item) => ({
-      item,
-      vid: extractYoutubeIdFromPipedUrl(item.url),
-      score: evaluatePipedCandidateStrict(item, cleanTitle, cleanArtist, targetDurationSec),
-    }))
-    .filter(
-      (x): x is { item: PipedSearchItem; vid: string; score: number } =>
-        Boolean(x.vid && isValidYoutubeVideoIdFormat(x.vid) && !excluded.has(x.vid) && x.score > 0)
-    )
-    .sort((a, b) => b.score - a.score);
-
-  if (scored.length > 0) {
+  const commitScored = (
+    scored: Array<{ item: PipedSearchItem; vid: string; score: number }>
+  ): { videoId: string; alts: string[]; durationSec?: number } | null => {
+    if (scored.length === 0) return null;
     const uniqueIds: string[] = [];
     const seen = new Set<string>();
     for (const s of scored) {
@@ -892,6 +950,59 @@ export async function resolveYoutubeIdInBrowser(
       },
     ]);
     return { videoId: primary, alts, durationSec };
+  };
+
+  const pass1Query = `${cleanArtist} - ${cleanTitle} official audio`.trim();
+  const [pipedSongsRes, pipedVideosRes, invidiousRes] = await Promise.allSettled([
+    fetchPipedSearchRaw(pass1Query, 'music_songs', signal, 2200),
+    fetchPipedSearchRaw(pass1Query, 'videos', signal, 2200),
+    fetchInvidiousSearchAsPiped(pass1Query, signal, 2400),
+  ]);
+  const pass1Items: PipedSearchItem[] = [
+    ...(pipedSongsRes.status === 'fulfilled' ? pipedSongsRes.value : []),
+    ...(pipedVideosRes.status === 'fulfilled' ? pipedVideosRes.value : []),
+    ...(invidiousRes.status === 'fulfilled' ? invidiousRes.value : []),
+  ];
+  const pass1Result = commitScored(scoreItemsStrict(pass1Items, cleanTitle, cleanArtist));
+  if (pass1Result) return pass1Result;
+
+  // 4) Pass 2 (only if Pass 1 fails): YouTube Topic/VEVO first + alternate titles (strip feat/- Single/Clean/Explicit) + concurrent Piped & Invidious
+  if (signal?.aborted) return null;
+  const altTitles = buildAlternateStrictTitles(cleanTitle);
+  const queryTitleBase = altTitles[0] || cleanTitle;
+  const pass2Queries = Array.from(
+    new Set([
+      `${cleanArtist} - ${queryTitleBase} topic`.trim(),
+      `${cleanArtist} - ${queryTitleBase}`.trim(),
+      `${cleanArtist} ${queryTitleBase} VEVO`.trim(),
+      /\bclean\b/i.test(cleanTitle)
+        ? `${cleanArtist} - ${queryTitleBase} explicit`.trim()
+        : `${cleanArtist} - ${queryTitleBase} clean`.trim(),
+    ])
+  );
+
+  const pass2Requests = pass2Queries.flatMap((q) => [
+    fetchPipedSearchRaw(q, 'music_songs', signal, 2200),
+    fetchPipedSearchRaw(q, 'videos', signal, 2200),
+    fetchInvidiousSearchAsPiped(q, signal, 2400),
+  ]);
+  const pass2Settled = await Promise.allSettled(pass2Requests);
+  const pass2Items: PipedSearchItem[] = [];
+  for (const r of pass2Settled) {
+    if (r.status === 'fulfilled' && r.value.length > 0) {
+      pass2Items.push(...r.value);
+    }
+  }
+
+  const candidateTargetTitles = Array.from(new Set([cleanTitle, ...altTitles]));
+  for (const evalTitle of candidateTargetTitles) {
+    const localAltYt = findYoutubeIdFromLocalCatalog(evalTitle, cleanArtist, targetDurationSec);
+    if (localAltYt && !excluded.has(localAltYt)) {
+      return { videoId: localAltYt, alts: [], durationSec: targetDurationSec };
+    }
+    const pass2Scored = scoreItemsStrict(pass2Items, evalTitle, cleanArtist);
+    const committed = commitScored(pass2Scored);
+    if (committed) return committed;
   }
 
   return null;
@@ -2118,6 +2229,93 @@ export async function resolvePlayInBrowser(params: {
           youtubeAlts: alts,
           durationSec,
         };
+      }
+    }
+
+    // Pass 2 fallback for Audius & Jamendo with alternate titles (strip feat. / - Single / Clean / Explicit)
+    const altTitles = buildAlternateStrictTitles(params.title).filter(
+      (t) => normalizeStrictTrackField(t) !== normalizeStrictTrackField(params.title)
+    );
+    for (const altTitle of altTitles) {
+      if (params.signal?.aborted) break;
+      if (!excluded.has('audius') && params.artist) {
+        const audiusAltHits = await searchAudiusInBrowser(
+          `${params.artist} ${altTitle}`,
+          6,
+          1400,
+          params.signal
+        );
+        const exactAltAudius = audiusAltHits.find(
+          (s) =>
+            Boolean(s.audio_url) &&
+            isStrictExactTrackMatch({
+              targetTitle: altTitle,
+              targetArtist: params.artist,
+              targetDurationSec: refDurationSec,
+              resultTitle: s.title,
+              resultArtist: s.artist,
+              resultDurationSec: s.durationSec,
+              requireDuration: true,
+            })
+        );
+        if (exactAltAudius?.audio_url) {
+          clearTrackResolvedExactPreview(params.title, params.artist);
+          return {
+            url: exactAltAudius.audio_url,
+            lightUrl: exactAltAudius.audio_url,
+            highUrl: exactAltAudius.audio_url,
+            bitrateKbps,
+            qualityTier: params.quality === 'high' ? 'high' : 'light',
+            source: 'audius',
+            sourceLabel: 'Audius Full · FULL',
+            isPreview: false,
+            title: params.title,
+            artist: params.artist,
+            videoId: params.youtubeId,
+            artworkUrl: exactAltAudius.cover_url,
+            durationSec: exactAltAudius.durationSec,
+          };
+        }
+      }
+
+      if (!excluded.has('jamendo') && params.artist) {
+        const { rawTracks: jamAltTracks } = await searchJamendoInBrowser(
+          `${params.artist} ${altTitle}`,
+          6,
+          1400,
+          params.signal
+        );
+        const exactAltJam = jamAltTracks.find(
+          (t) =>
+            Boolean(t.audioUrl) &&
+            isStrictExactTrackMatch({
+              targetTitle: altTitle,
+              targetArtist: params.artist,
+              targetDurationSec: refDurationSec,
+              resultTitle: t.title,
+              resultArtist: t.artistName,
+              resultDurationSec: t.durationSec,
+              requireDuration: true,
+            })
+        );
+        if (exactAltJam?.audioUrl) {
+          clearTrackResolvedExactPreview(params.title, params.artist);
+          return {
+            url: exactAltJam.audioUrl,
+            lightUrl: exactAltJam.audioUrl,
+            highUrl: exactAltJam.audioUrl,
+            bitrateKbps,
+            qualityTier: params.quality === 'high' ? 'high' : 'light',
+            source: 'jamendo',
+            sourceLabel: 'Jamendo Full · FULL',
+            isPreview: false,
+            title: params.title,
+            artist: params.artist,
+            videoId: params.youtubeId,
+            artworkUrl: exactAltJam.imageUrl || undefined,
+            durationSec: exactAltJam.durationSec,
+          };
+        }
       }
     }
   }

@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic2, X } from 'lucide-react';
 import type { LyricsLine, LyricsResponse } from '../../types/beatsLive';
+import {
+  buildAlternateStrictTitles,
+  isStrictArtistMatch,
+  isStrictDurationMatch,
+  normalizeStrictTrackField,
+} from '../../utils/browserMusicApi';
 
 interface BeatsLyricsPanelProps {
   open: boolean;
   title: string;
   artist: string;
+  albumName?: string;
+  durationSec?: number;
   youtubeId?: string;
   positionMs: number;
   canSeek: boolean;
@@ -15,8 +23,25 @@ interface BeatsLyricsPanelProps {
 
 const sessionLyricsCache = new Map<string, LyricsResponse>();
 
-function makeLyricsCacheKey(title: string, artist: string, youtubeId?: string): string {
-  return `${title.trim().toLowerCase()}|${artist.trim().toLowerCase()}|${(youtubeId || '').trim()}`;
+function makeLyricsCacheKey(
+  title: string,
+  artist: string,
+  youtubeId?: string,
+  durationSec?: number
+): string {
+  return `${title.trim().toLowerCase()}|${artist.trim().toLowerCase()}|${(youtubeId || '').trim()}|${durationSec ? Math.round(durationSec) : ''}`;
+}
+
+function cleanAlbumNameForLrcLib(raw?: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  if (
+    /^(?:anibeats|live|spotify|free library|audiobook|podcast|watch on youtube)/i.test(val) ||
+    /·\s*(?:live|watch on youtube|youtube)$/i.test(val)
+  ) {
+    return '';
+  }
+  return val;
 }
 
 function parseLrcLines(lrcText: string): LyricsLine[] {
@@ -35,10 +60,11 @@ function parseLrcLines(lrcText: string): LyricsLine[] {
   return lines;
 }
 
-async function fetchLyricsInBrowser(
+export async function fetchLyricsInBrowser(
   title: string,
   artist: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  opts?: { albumName?: string; durationSec?: number }
 ): Promise<LyricsResponse> {
   const empty: LyricsResponse = {
     found: false,
@@ -54,9 +80,17 @@ async function fetchLyricsInBrowser(
   interface LrcLibItem {
     trackName?: string;
     artistName?: string;
+    albumName?: string;
+    duration?: number;
     syncedLyrics?: string | null;
     plainLyrics?: string | null;
   }
+
+  const cleanAlbum = cleanAlbumNameForLrcLib(opts?.albumName);
+  const validDuration =
+    typeof opts?.durationSec === 'number' && Number.isFinite(opts.durationSec) && opts.durationSec > 15
+      ? Math.round(opts.durationSec)
+      : undefined;
 
   const pickPayload = (item: LrcLibItem | null | undefined): LyricsResponse | null => {
     if (!item) return null;
@@ -79,6 +113,7 @@ async function fetchLyricsInBrowser(
     const plainLines: LyricsLine[] = plainRaw
       .split(/\r?\n/)
       .map((t) => ({ timeMs: null, text: t }));
+    if (plainLines.filter((l) => l.text.trim()).length === 0) return null;
     return {
       found: true,
       synced: false,
@@ -91,37 +126,70 @@ async function fetchLyricsInBrowser(
     };
   };
 
-  try {
-    const getUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
-    const getRes = await fetch(getUrl, { signal });
-    if (getRes.ok) {
-      const item = (await getRes.json()) as LrcLibItem;
-      const picked = pickPayload(item);
-      if (picked) return picked;
-    }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') throw err;
-  }
+  const titleCandidates = Array.from(
+    new Set([title.trim(), ...buildAlternateStrictTitles(title)])
+  ).filter(Boolean);
 
-  try {
-    const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${artist} ${title}`.trim())}`;
-    const searchRes = await fetch(searchUrl, { signal });
-    if (searchRes.ok) {
-      const items = (await searchRes.json()) as LrcLibItem[];
-      if (Array.isArray(items)) {
-        const cleanT = title.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const match =
-          items.find(
-            (i) =>
-              (i.syncedLyrics || i.plainLyrics) &&
-              (i.trackName || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(cleanT)
-          ) || items.find((i) => Boolean(i.syncedLyrics || i.plainLyrics));
-        const picked = pickPayload(match);
+  // 1) Primary LRCLIB /api/get endpoint with artist_name, track_name, album_name, duration
+  for (const candidateTitle of titleCandidates) {
+    try {
+      const sp = new URLSearchParams({
+        artist_name: artist.trim(),
+        track_name: candidateTitle,
+        album_name: cleanAlbum,
+      });
+      if (validDuration) {
+        sp.set('duration', String(validDuration));
+      }
+      const getRes = await fetch(`https://lrclib.net/api/get?${sp.toString()}`, { signal });
+      if (getRes.ok) {
+        const item = (await getRes.json()) as LrcLibItem;
+        const picked = pickPayload(item);
         if (picked) return picked;
       }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
     }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') throw err;
+  }
+
+  // 2) Fallback: LRCLIB /api/search?track_name=&artist_name= then /api/search?q=
+  const searchCandidates = [
+    `https://lrclib.net/api/search?${new URLSearchParams({
+      track_name: titleCandidates[0] || title.trim(),
+      artist_name: artist.trim(),
+    }).toString()}`,
+    `https://lrclib.net/api/search?${new URLSearchParams({
+      q: `${artist.trim()} ${titleCandidates[0] || title.trim()}`.trim(),
+    }).toString()}`,
+  ];
+
+  const targetTitlesNorm = titleCandidates.map((t) => normalizeStrictTrackField(t)).filter(Boolean);
+  for (const searchUrl of searchCandidates) {
+    try {
+      const searchRes = await fetch(searchUrl, { signal });
+      if (!searchRes.ok) continue;
+      const items = (await searchRes.json()) as LrcLibItem[];
+      if (!Array.isArray(items) || items.length === 0) continue;
+
+      const withLyrics = items.filter((i) => Boolean(i.syncedLyrics || i.plainLyrics));
+      const matched =
+        withLyrics.find((i) => {
+          const tNorm = normalizeStrictTrackField(i.trackName || '');
+          const aMatch = i.artistName ? isStrictArtistMatch(artist, i.artistName) : false;
+          const dMatch = validDuration ? isStrictDurationMatch(validDuration, i.duration) : true;
+          return aMatch && dMatch && targetTitlesNorm.includes(tNorm);
+        }) ||
+        withLyrics.find((i) => {
+          const tNorm = normalizeStrictTrackField(i.trackName || '');
+          const aMatch = i.artistName ? isStrictArtistMatch(artist, i.artistName) : false;
+          return aMatch && targetTitlesNorm.includes(tNorm);
+        });
+
+      const picked = pickPayload(matched);
+      if (picked) return picked;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+    }
   }
 
   return empty;
@@ -131,6 +199,8 @@ export function BeatsLyricsPanel({
   open,
   title,
   artist,
+  albumName,
+  durationSec,
   youtubeId,
   positionMs,
   canSeek,
@@ -143,7 +213,7 @@ export function BeatsLyricsPanel({
 
   const cleanTitle = title.trim();
   const cleanArtist = artist.trim();
-  const cacheKey = makeLyricsCacheKey(cleanTitle, cleanArtist, youtubeId);
+  const cacheKey = makeLyricsCacheKey(cleanTitle, cleanArtist, youtubeId, durationSec);
 
   useEffect(() => {
     if (!open || !cleanTitle || !cleanArtist) {
@@ -161,7 +231,10 @@ export function BeatsLyricsPanel({
     setLoading(true);
     setData(null);
 
-    fetchLyricsInBrowser(cleanTitle, cleanArtist, controller.signal)
+    fetchLyricsInBrowser(cleanTitle, cleanArtist, controller.signal, {
+      albumName,
+      durationSec,
+    })
       .then((payload) => {
         if (controller.signal.aborted) return;
         sessionLyricsCache.set(cacheKey, payload);
@@ -187,7 +260,7 @@ export function BeatsLyricsPanel({
       });
 
     return () => controller.abort();
-  }, [cacheKey, cleanArtist, cleanTitle, open, youtubeId]);
+  }, [albumName, cacheKey, cleanArtist, cleanTitle, durationSec, open, youtubeId]);
 
   const syncedLines: LyricsLine[] = data?.found && data.synced ? data.lines : [];
   let activeLineIndex = -1;
@@ -202,7 +275,6 @@ export function BeatsLyricsPanel({
     }
   }
 
-  // Smooth auto-scroll on active line change (Musix pattern)
   useEffect(() => {
     if (!open || activeLineIndex < 0) return;
     activeLineRef.current?.scrollIntoView({
@@ -266,47 +338,53 @@ export function BeatsLyricsPanel({
           {loading ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-zinc-400">
               <Loader2 className="w-5 h-5 text-[#EA843D] animate-spin" />
-              <span className="text-xs">Checking verified lyrics...</span>
+              <span className="text-xs">Loading lyrics...</span>
             </div>
-          ) : !data || !data.found ? (
+          ) : !data || !data.found || (data.lines.length === 0 && !data.plainText.trim()) ? (
             <div className="py-10 text-center space-y-1.5">
               <p className="text-sm font-semibold text-zinc-200">
-                No lyrics for this song yet
+                Lyrics not available for this track
               </p>
               <p className="text-xs text-zinc-500">
-                Verified title + artist match required before displaying lyrics.
+                Verified title + artist match did not return lyrics on LRCLIB.
               </p>
             </div>
           ) : data.synced && data.lines.length > 0 ? (
-            <div className="py-2 space-y-2">
+            <div className="py-2 space-y-1.5">
               {data.lines.map((line: LyricsLine, idx: number) => {
+                const prevTime = idx > 0 ? data.lines[idx - 1].timeMs : null;
+                const isNewVerse =
+                  line.timeMs !== null &&
+                  prevTime !== null &&
+                  line.timeMs - prevTime >= 4500;
                 const isActive = idx === activeLineIndex;
                 const isPast = activeLineIndex >= 0 && idx < activeLineIndex;
                 const lineTimeMs = line.timeMs;
                 const clickable = canSeek && lineTimeMs !== null;
                 return (
-                  <button
-                    key={`${lineTimeMs ?? 'u'}-${idx}`}
-                    ref={isActive ? activeLineRef : undefined}
-                    type="button"
-                    disabled={!clickable}
-                    onClick={() => {
-                      if (clickable && lineTimeMs !== null) {
-                        onSeekMs(lineTimeMs);
-                      }
-                    }}
-                    className={`block w-full text-left rounded-lg px-2.5 py-1.5 transition-all ${
-                      clickable ? 'cursor-pointer hover:bg-white/[0.04]' : 'cursor-default'
-                    } ${
-                      isActive
-                        ? 'text-base sm:text-lg font-extrabold text-[#EA843D] bg-[#EA843D]/10 border-l-2 border-[#EA843D]'
-                        : isPast
-                          ? 'text-sm text-zinc-500'
-                          : 'text-sm text-zinc-200'
-                    }`}
-                  >
-                    {line.text}
-                  </button>
+                  <div key={`${lineTimeMs ?? 'u'}-${idx}`} className={isNewVerse ? 'pt-3' : undefined}>
+                    <button
+                      ref={isActive ? activeLineRef : undefined}
+                      type="button"
+                      disabled={!clickable}
+                      onClick={() => {
+                        if (clickable && lineTimeMs !== null) {
+                          onSeekMs(lineTimeMs);
+                        }
+                      }}
+                      className={`block w-full text-left rounded-lg px-2.5 py-1.5 transition-all ${
+                        clickable ? 'cursor-pointer hover:bg-white/[0.04]' : 'cursor-default'
+                      } ${
+                        isActive
+                          ? 'text-base sm:text-lg font-extrabold text-[#EA843D] bg-[#EA843D]/12 border-l-2 border-[#EA843D]'
+                          : isPast
+                            ? 'text-sm text-zinc-500'
+                            : 'text-sm text-zinc-200'
+                      }`}
+                    >
+                      {line.text}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -319,7 +397,7 @@ export function BeatsLyricsPanel({
                 <p
                   key={idx}
                   className={`text-sm leading-relaxed ${
-                    lineText.trim() ? 'text-zinc-200' : 'h-2'
+                    lineText.trim() ? 'text-zinc-200' : 'h-3'
                   }`}
                 >
                   {lineText}

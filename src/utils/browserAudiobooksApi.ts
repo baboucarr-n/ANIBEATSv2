@@ -310,6 +310,66 @@ function deduplicateBooks(books: AudiobookSummary[]): AudiobookSummary[] {
 }
 
 
+function fetchLibriVoxViaJsonp(
+  params: Record<string, string | number>,
+  timeoutMs = 3000
+): Promise<LibriVoxRawBook[]> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve([]);
+  }
+  return new Promise((resolve) => {
+    const cbName = `__anibeats_lv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const win = window as unknown as Record<string, unknown>;
+    let settled = false;
+    const script = document.createElement('script');
+    const cleanup = () => {
+      try {
+        delete win[cbName];
+      } catch {
+        win[cbName] = undefined;
+      }
+      script.remove();
+    };
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve([]);
+    }, timeoutMs);
+
+    win[cbName] = (payload: { books?: LibriVoxRawBook[] | Record<string, LibriVoxRawBook> }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      cleanup();
+      if (Array.isArray(payload?.books)) {
+        resolve(payload.books);
+      } else if (payload?.books && typeof payload.books === 'object') {
+        resolve(Object.values(payload.books));
+      } else {
+        resolve([]);
+      }
+    };
+
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== '' && v !== undefined && v !== null) sp.set(k, String(v));
+    }
+    sp.set('format', 'json');
+    sp.set('callback', cbName);
+    script.src = `${LIBRIVOX_BASE}?${sp.toString()}`;
+    script.async = true;
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      cleanup();
+      resolve([]);
+    };
+    document.head.appendChild(script);
+  });
+}
+
 async function fetchLibriVoxViaAllOrigins(
   params: Record<string, string | number>,
   timeoutMs = 2400,
@@ -325,14 +385,19 @@ async function fetchLibriVoxViaAllOrigins(
     const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
     const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const res = await fetch(proxyUrl, { signal: sig });
-    if (!res.ok) return [];
-    const json = (await res.json()) as { books?: LibriVoxRawBook[] | Record<string, LibriVoxRawBook> };
-    if (Array.isArray(json.books)) return json.books;
-    if (json.books && typeof json.books === 'object') return Object.values(json.books);
-    return [];
+    if (res.ok) {
+      const json = (await res.json()) as { books?: LibriVoxRawBook[] | Record<string, LibriVoxRawBook> };
+      if (Array.isArray(json.books) && json.books.length > 0) return json.books;
+      if (json.books && typeof json.books === 'object') {
+        const vals = Object.values(json.books);
+        if (vals.length > 0) return vals;
+      }
+    }
   } catch {
-    return [];
+    // fall through to JSONP
   }
+  if (signal?.aborted) return [];
+  return fetchLibriVoxViaJsonp(params, timeoutMs);
 }
 
 async function fetchArchiveLibrivoxSearch(
