@@ -66,6 +66,8 @@ interface BeatsBottomPlayerBarProps {
   popCount?: number;
   isPoppedCurrent?: boolean;
   isPoppingCurrent?: boolean;
+  popCooldownSeconds?: number;
+  showPopCount?: boolean;
   spotifyEmbedHostRef: RefObject<HTMLDivElement | null>;
   onSelectMode: (mode: TrackPlayMode) => void;
   onToggleFavorite: (trackId: string) => void;
@@ -131,6 +133,8 @@ export function BeatsBottomPlayerBar({
   popCount = 0,
   isPoppedCurrent = false,
   isPoppingCurrent = false,
+  popCooldownSeconds = 0,
+  showPopCount = false,
   spotifyEmbedHostRef: _spotifyEmbedHostRef,
   onSelectMode,
   onToggleFavorite,
@@ -175,6 +179,12 @@ export function BeatsBottomPlayerBar({
   const shownTitle = (titleOverride ?? snapshot.displayTitle).trim();
   const shownArtist = (artistOverride ?? snapshot.displayArtist).trim();
   const hasTrack = Boolean(shownTitle);
+  const currentBarTrackId =
+    snapshot.liveSongId ||
+    snapshot.youtubeTrackId ||
+    snapshot.jamendoTrackId ||
+    snapshot.radarUploadId ||
+    activeTrackId;
   const isAudioOnlyLibraryTrack = Boolean(
     isAudiobook || isPodcast || snapshot.jamendoTrackId || snapshot.radarUploadId
   );
@@ -688,12 +698,12 @@ export function BeatsBottomPlayerBar({
                 )}
             </div>
 
-            {hasTrack && (
+            {hasTrack && !isPodcast && !isAudiobook && (
               <button
                 type="button"
-                onClick={() => onToggleFavorite(activeTrackId)}
+                onClick={() => onToggleFavorite(currentBarTrackId)}
                 aria-pressed={isFavorite}
-                aria-label={isFavorite ? 'Remove current track from favorites' : 'Save current track to favorites'}
+                aria-label={isFavorite ? 'Remove current track from liked songs' : 'Save current track to liked songs'}
                 className={`hidden md:inline-flex w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center shrink-0 cursor-pointer transition-colors ${
                   isFavorite
                     ? 'text-[#EA843D]'
@@ -704,20 +714,33 @@ export function BeatsBottomPlayerBar({
               </button>
             )}
 
-            {/* Mobile-only compact transport (Cover + Title + Play + Next + Lyrics + Queue fit cleanly on 375px within 72px height) */}
+            {/* Mobile-only compact transport (Cover + Title + Heart + Lyrics + Play + Next + Queue fit cleanly on 375px within 72px height) */}
             <div className="flex md:hidden items-center gap-0.5 shrink-0">
               {hasTrack && !isPodcast && !isAudiobook && (
-                <button
-                  type="button"
-                  onClick={onToggleLyrics}
-                  aria-expanded={lyricsOpen}
-                  aria-label="Toggle song lyrics"
-                  className={`w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
-                    lyricsOpen ? 'text-[#EA843D]' : 'text-zinc-300'
-                  }`}
-                >
-                  <Mic2 className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(currentBarTrackId)}
+                    aria-pressed={isFavorite}
+                    aria-label={isFavorite ? 'Remove current track from liked songs' : 'Save current track to liked songs'}
+                    className={`w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                      isFavorite ? 'text-[#EA843D]' : 'text-zinc-300'
+                    }`}
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleLyrics}
+                    aria-expanded={lyricsOpen}
+                    aria-label="Toggle song lyrics"
+                    className={`w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                      lyricsOpen ? 'text-[#EA843D]' : 'text-zinc-300'
+                    }`}
+                  >
+                    <Mic2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
 
               <button
@@ -1112,18 +1135,33 @@ export function BeatsBottomPlayerBar({
               <button
                 type="button"
                 onClick={onPopCurrent}
-                disabled={isPoppingCurrent}
+                disabled={isPoppingCurrent || popCooldownSeconds > 0}
                 aria-pressed={isPoppedCurrent}
-                aria-label={isPoppedCurrent ? `Un-POP ${shownTitle}` : `POP ${shownTitle}`}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                aria-label={
+                  popCooldownSeconds > 0
+                    ? `Slow down, try again in ${popCooldownSeconds} seconds`
+                    : isPoppedCurrent
+                      ? `${shownTitle} popped`
+                      : `POP ${shownTitle}`
+                }
+                title={
+                  popCooldownSeconds > 0
+                    ? `Slow down, try again in ${popCooldownSeconds}s`
+                    : `POP ${shownTitle}`
+                }
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                   isPoppedCurrent
                     ? 'bg-[#EA843D] border-[#EA843D] text-[#050507]'
                     : 'bg-white/[0.06] hover:bg-[#EA843D]/20 border-white/10 hover:border-[#EA843D]/55 text-[#EA843D]'
                 }`}
               >
-                <Flame className="w-3.5 h-3.5" />
-                <span>POP</span>
-                {popCount > 0 && (
+                {isPoppingCurrent ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Flame className={`w-3.5 h-3.5 ${isPoppedCurrent ? 'fill-current' : ''}`} />
+                )}
+                <span>{popCooldownSeconds > 0 ? `${popCooldownSeconds}s` : 'POP'}</span>
+                {popCooldownSeconds === 0 && (showPopCount || popCount > 0) && (
                   <span className="font-data tabular-nums text-[10px]">
                     {popCount}
                   </span>

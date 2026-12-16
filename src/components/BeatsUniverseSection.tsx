@@ -20,6 +20,7 @@ import {
   ListMusic,
   Loader2,
   Lock,
+  LogOut,
   Menu,
   Mic,
   Music,
@@ -78,6 +79,13 @@ import {
   BeatsSearchResultsPage,
 } from './BeatsSearchAndNewMusic';
 import { BeatsVibeLabSection } from './BeatsVibeLabSection';
+import { LikedSongsSection } from './library/LikedSongsSection';
+import { MyPlaylistsSection } from './library/MyPlaylistsSection';
+import { PopsFeedSection } from './library/PopsFeedSection';
+import { useAnibeatsAuth } from '../context/AnibeatsAuthContext';
+import { useAnibeatsLibrary } from '../context/AnibeatsLibraryContext';
+import { normalizeSongKey, toSafeHttpUrl } from '../services/anibeatsBackendApi';
+import type { PopDto, SongMetadataInput } from '../types/anibeatsBackend';
 import {
   DEFAULT_VIBE_LEARNED_WEIGHTS,
   NIGHT_DRIVE_VIBE_SLIDERS,
@@ -286,7 +294,9 @@ type CenterView =
   | 'audiobooks-category'
   | 'audiobook-detail'
   | 'bestseller-detail'
-  | 'vibe-lab';
+  | 'vibe-lab'
+  | 'liked'
+  | 'playlists';
 type RoomTabKey = 'shelves' | 'voices' | 'playlists' | 'free-library' | 'youtube';
 type RnbShelfFilter = 'separated' | 'modern' | 'classic';
 type VibeKey = 'All' | 'Chill' | 'Hype' | 'Soul' | 'Night Drive' | 'Golden Hour';
@@ -623,6 +633,8 @@ function toBeatsRoomKey(roomKey?: string): BeatsRoomKey {
 }
 
 export function BeatsUniverseSection() {
+  const auth = useAnibeatsAuth();
+  const library = useAnibeatsLibrary();
   const [centerView, setCenterView] = useState<CenterView>('lobby');
   const [activeRoom, setActiveRoom] = useState<BeatsRoomKey>('rnb');
   const [roomTab, setRoomTab] = useState<RoomTabKey>('shelves');
@@ -797,22 +809,11 @@ export function BeatsUniverseSection() {
   >({});
   const [vaultPlaylistLoadingId, setVaultPlaylistLoadingId] = useState<string | null>(null);
 
-  // Curated Room POP feed, counts, per-user POP toggle set, toast & batched queue
+  // Curated Room POP feed, counts, per-user POP set & toast (backed by ANIBEATS backend when signed in)
   const [roomPopEvents, setRoomPopEvents] = useState<BeatsRoomPopEvent[]>([]);
   const [roomPopCounts, setRoomPopCounts] = useState<Record<string, number>>({});
   const [poppingTrackKey, setPoppingTrackKey] = useState<string | null>(null);
-  const [userPoppedKeys, setUserPoppedKeys] = useState<Set<string>>(() => {
-    try {
-      const raw = window.localStorage.getItem('anibeats_user_popped_v1');
-      if (!raw) return new Set<string>();
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? new Set(parsed.filter((v): v is string => typeof v === 'string'))
-        : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
+  const [userPoppedKeys, setUserPoppedKeys] = useState<Set<string>>(() => new Set<string>());
   const [popToast, setPopToast] = useState<{
     id: number;
     message: string;
@@ -865,6 +866,20 @@ export function BeatsUniverseSection() {
       return 'Baboucarr';
     }
   });
+
+  // Sync display handle and clear backend-derived POP badges when auth state changes.
+  useEffect(() => {
+    if (auth.user?.username) {
+      setBeatsUsername(auth.user.username);
+    } else {
+      setRoomPopEvents([]);
+      setRoomPopCounts({});
+      setUserPoppedKeys(new Set<string>());
+      setPoppingTrackKey(null);
+      setProfileMenuOpen(false);
+    }
+  }, [auth.user]);
+
   const [leaderboardData, setLeaderboardData] = useState<BeatsLeaderboardResponse | null>(null);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
   const [inspectedUserProfile, setInspectedUserProfile] =
@@ -1400,29 +1415,13 @@ export function BeatsUniverseSection() {
   );
 
   const fetchRoomPops = useCallback(async () => {
-    try {
-      if (typeof window === 'undefined') return;
-      const raw = window.localStorage.getItem('anibeats_local_room_pops_v1');
-      if (!raw) return;
-      const data = JSON.parse(raw) as {
-        events?: BeatsRoomPopEvent[];
-        countsByKey?: Record<string, number>;
-      };
-      if (Array.isArray(data.events)) {
-        setRoomPopEvents(data.events);
-      }
-      if (data.countsByKey && typeof data.countsByKey === 'object') {
-        setRoomPopCounts(data.countsByKey);
-      }
-    } catch {
-      // non-blocking
-    }
-  }, []);
+    if (!auth.isAuthenticated) return;
+    await library.refreshPops(0);
+  }, [auth.isAuthenticated, library.refreshPops]);
 
   useEffect(() => {
     void fetchBeatsLeaderboard();
-    void fetchRoomPops();
-  }, [fetchBeatsLeaderboard, fetchRoomPops]);
+  }, [fetchBeatsLeaderboard]);
 
   // VAULT loads directly from bundled vaultData.ts (zero backend required)
   useEffect(() => {
@@ -2631,74 +2630,6 @@ export function BeatsUniverseSection() {
     submittedSearchQuery,
   ]);
 
-  const flushPopQueue = useCallback(
-    async (_keepalive = false) => {
-      if (popFlushTimerRef.current !== null) {
-        window.clearTimeout(popFlushTimerRef.current);
-        popFlushTimerRef.current = null;
-      }
-      if (popQueueRef.current.length === 0) return;
-      popQueueRef.current.splice(0, 25);
-
-      const cleanName = sanitizeBeatsUsername(beatsUsername);
-      try {
-        if (typeof window !== 'undefined') {
-          window.localStorage.setItem(
-            'anibeats_local_room_pops_v1',
-            JSON.stringify({ events: roomPopEvents, countsByKey: roomPopCounts })
-          );
-          const rawRewards = window.localStorage.getItem('anibeats_local_rewards_v1');
-          const all = rawRewards
-            ? (JSON.parse(rawRewards) as Record<string, BeatsUserRewardProfile>)
-            : {};
-          const key = cleanName.toLowerCase();
-          const cur = all[key] ?? {
-            username: cleanName,
-            normalizedUsername: key,
-            points: 0,
-            listensCount: 0,
-            videosCount: 0,
-            popsCount: 0,
-            approvedUploadsCount: 0,
-            rank: getBeatsRankInfo(0),
-            certificateIssuedAt: null,
-            certificateSerial: null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-          const nextPts = cur.points + 2;
-          all[key] = {
-            ...cur,
-            points: nextPts,
-            popsCount: cur.popsCount + 1,
-            rank: getBeatsRankInfo(nextPts),
-            updatedAt: new Date().toISOString(),
-          };
-          window.localStorage.setItem('anibeats_local_rewards_v1', JSON.stringify(all));
-        }
-        void fetchBeatsLeaderboard(cleanName);
-      } catch {
-        // non-blocking
-      }
-    },
-    [beatsUsername, fetchBeatsLeaderboard, roomPopCounts, roomPopEvents]
-  );
-
-  useEffect(() => {
-    const onPageHide = () => {
-      if (popQueueRef.current.length > 0) {
-        void flushPopQueue(true);
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      if (popQueueRef.current.length > 0) {
-        void flushPopQueue(true);
-      }
-    };
-  }, [flushPopQueue]);
-
   const showPopToast = useCallback((message: string, kind: 'pop' | 'unpop') => {
     if (popToastTimerRef.current !== null) {
       window.clearTimeout(popToastTimerRef.current);
@@ -2707,146 +2638,57 @@ export function BeatsUniverseSection() {
     popToastTimerRef.current = window.setTimeout(() => {
       setPopToast(null);
       popToastTimerRef.current = null;
-    }, 2200);
-  }, []);
-
-  const persistUserPoppedSet = useCallback((nextSet: Set<string>) => {
-    try {
-      window.localStorage.setItem(
-        'anibeats_user_popped_v1',
-        JSON.stringify(Array.from(nextSet).slice(-500))
-      );
-    } catch {
-      // ignore storage errors
-    }
+    }, 2600);
   }, []);
 
   const handlePopCuratedTrack = useCallback(
     async (
       input: CuratedTrackPopInput & { liveSong?: LiveBeatsSong; saveToDb?: boolean }
     ) => {
-      const cleanName = beatsUsername.trim().slice(0, 32) || 'Baboucarr';
-      const alreadyPopped = userPoppedKeys.has(input.trackKey);
-      setPoppingTrackKey(input.trackKey);
-
-      if (alreadyPopped) {
-        // 2nd tap -> Un-POP cleanly (no double-counting)
-        setUserPoppedKeys((prev) => {
-          const next = new Set(prev);
-          next.delete(input.trackKey);
-          persistUserPoppedSet(next);
-          return next;
-        });
-        setRoomPopCounts((prev) => {
-          const nextVal = Math.max(0, (prev[input.trackKey] ?? 1) - 1);
-          if (nextVal === 0) {
-            const copy = { ...prev };
-            delete copy[input.trackKey];
-            return copy;
-          }
-          return { ...prev, [input.trackKey]: nextVal };
-        });
-        setRoomPopEvents((prev) => {
-          const idx = prev.findIndex(
-            (ev) =>
-              ev.trackKey === input.trackKey &&
-              ev.username.toLowerCase() === cleanName.toLowerCase()
-          );
-          const fallbackIdx =
-            idx >= 0 ? idx : prev.findIndex((ev) => ev.trackKey === input.trackKey);
-          if (fallbackIdx < 0) return prev;
-          const copy = [...prev];
-          copy.splice(fallbackIdx, 1);
-          return copy;
-        });
-
-        // Remove any unflushed queued POP for this track before notifying server
-        popQueueRef.current = popQueueRef.current.filter(
-          (q) => q.trackKey !== input.trackKey
+      if (!auth.isAuthenticated) {
+        auth.openLogin('Log in to POP a song.');
+        return;
+      }
+      if (library.popCooldownSeconds > 0) {
+        showPopToast(
+          `Slow down, try again in a bit (${library.popCooldownSeconds}s)`,
+          'unpop'
         );
-
-        showPopToast('Un-POPPED', 'unpop');
-
-        try {
-          if (typeof window !== 'undefined') {
-            window.localStorage.setItem(
-              'anibeats_local_room_pops_v1',
-              JSON.stringify({ events: roomPopEvents, countsByKey: roomPopCounts })
-            );
-          }
-        } catch {
-          // keep optimistic un-POP state
-        }
-
-        window.setTimeout(() => {
-          setPoppingTrackKey((curr) => (curr === input.trackKey ? null : curr));
-        }, 200);
         return;
       }
 
-      // 1st tap -> POP (+1, active state, prepend newest-first to feed, show toast)
-      setUserPoppedKeys((prev) => {
-        const next = new Set(prev);
-        next.add(input.trackKey);
-        persistUserPoppedSet(next);
-        return next;
-      });
-      setRoomPopCounts((prev) => ({
-        ...prev,
-        [input.trackKey]: (prev[input.trackKey] ?? 0) + 1,
-      }));
-      setRoomPopEvents((prev) => [
-        {
-          id: `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          trackKey: input.trackKey,
-          roomKey: input.roomKey,
-          roomTitle: input.roomTitle,
-          title: input.title,
-          artist: input.artist,
-          note: input.note,
-          spotifyUrl: input.spotifyUrl,
-          youtubeVideoId: input.youtubeVideoId,
-          mp3Url: input.mp3Url,
-          coverImage: input.coverImage,
-          username: cleanName,
-          poppedAt: new Date().toISOString(),
-        },
-        ...prev.slice(0, 59),
-      ]);
-
-      showPopToast('POPPED 🔥', 'pop');
-
-      popQueueRef.current.push({
-        trackKey: input.trackKey,
-        roomKey: input.roomKey,
-        roomTitle: input.roomTitle,
-        title: input.title,
-        artist: input.artist,
-        note: input.note,
-        spotifyUrl: input.spotifyUrl,
-        youtubeVideoId: input.youtubeVideoId,
-        mp3Url: input.mp3Url,
-        coverImage: input.coverImage,
-        saveToDb: input.saveToDb ?? Boolean(input.liveSong),
-        song: input.liveSong,
-      });
-
-      if (popQueueRef.current.length >= 10) {
-        void flushPopQueue(false);
-      } else {
-        if (popFlushTimerRef.current !== null) {
-          window.clearTimeout(popFlushTimerRef.current);
+      setPoppingTrackKey(input.trackKey);
+      try {
+        // Strictly send songTitle and artist via backend API (never userId or username).
+        const res = await library.sendPop(input.title, input.artist);
+        if (res.status === 'ok') {
+          setRoomPopCounts((prev) => ({
+            ...prev,
+            [input.trackKey]: res.pop.popCount,
+          }));
+          setUserPoppedKeys((prev) => {
+            const next = new Set(prev);
+            next.add(input.trackKey);
+            return next;
+          });
+          showPopToast(`POPPED · ${res.pop.popCount} total`, 'pop');
+        } else if (res.status === 'duplicate') {
+          setUserPoppedKeys((prev) => {
+            const next = new Set(prev);
+            next.add(input.trackKey);
+            return next;
+          });
+          showPopToast(res.message, 'unpop');
+        } else if (res.status === 'rate_limited') {
+          showPopToast(res.message, 'unpop');
+        } else if (res.status === 'error') {
+          showPopToast(res.message, 'unpop');
         }
-        popFlushTimerRef.current = window.setTimeout(() => {
-          void flushPopQueue(false);
-        }, 900);
-      }
-
-      window.setTimeout(() => {
+      } finally {
         setPoppingTrackKey((curr) => (curr === input.trackKey ? null : curr));
-      }, 240);
+      }
     },
-    [beatsUsername, flushPopQueue, persistUserPoppedSet, showPopToast, userPoppedKeys]
+    [auth, library, showPopToast]
   );
 
   const handleInspectUser = useCallback(
@@ -2898,27 +2740,7 @@ export function BeatsUniverseSection() {
     setCertificateModalOpen(true);
   }, []);
 
-  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage.getItem(FAVORITE_TRACKS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return [];
-  });
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(FAVORITE_TRACKS_STORAGE_KEY, JSON.stringify(favoriteIds));
-    } catch {
-      // ignore storage errors
-    }
-  }, [favoriteIds]);
+  // Liked song IDs are derived from AnibeatsLibraryContext below once now-playing metadata is resolved.
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -3155,11 +2977,7 @@ export function BeatsUniverseSection() {
 
   const activeUserProfile = leaderboardData?.currentUserProfile ?? null;
 
-  const handleToggleFavorite = useCallback((trackId: string) => {
-    setFavoriteIds((prev) =>
-      prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId]
-    );
-  }, []);
+  // handleToggleFavorite is defined after nowPlaying metadata below.
 
   const handlePlayTrackId = useCallback((trackId: string) => {
     sonicPlayerRef.current?.playTrackWithMode(trackId, 'anibeats');
@@ -3375,10 +3193,7 @@ export function BeatsUniverseSection() {
     sonicPlayerRef.current?.playTrackWithMode(DAILY_DROP_TRACK.id, 'anibeats');
   }, []);
 
-  const totalCuratedPopCount = useMemo(
-    () => Object.values(roomPopCounts).reduce((sum, count) => sum + count, 0),
-    [roomPopCounts]
-  );
+  const totalCuratedPopCount = auth.isAuthenticated ? library.popsTotalElements : 0;
 
   const isCurrentPlaying = playerSnapshot.status === 'playing';
   const isCurrentPaused = playerSnapshot.status === 'paused';
@@ -3428,6 +3243,292 @@ export function BeatsUniverseSection() {
         playerSnapshot.artworkUrl ||
         ''
     : '';
+
+  const isNowPlayingSong = Boolean(
+    hasSelectedSong &&
+      !playerSnapshot.isPodcast &&
+      !playerSnapshot.isAudiobook &&
+      nowPlayingTitle.trim() &&
+      nowPlayingArtist.trim()
+  );
+
+  const currentSongMeta = useMemo<SongMetadataInput | null>(() => {
+    if (!isNowPlayingSong) return null;
+    return {
+      songTitle: nowPlayingTitle,
+      artist: nowPlayingArtist,
+      coverUrl: nowPlayingCover || null,
+      previewUrl: playerSnapshot.previewUrl || currentTrackObj?.previewUrl || null,
+      fullUrl: playerSnapshot.mp3Url || currentTrackObj?.mp3Url || null,
+    };
+  }, [
+    isNowPlayingSong,
+    nowPlayingTitle,
+    nowPlayingArtist,
+    nowPlayingCover,
+    playerSnapshot.previewUrl,
+    playerSnapshot.mp3Url,
+    currentTrackObj,
+  ]);
+
+  const favoriteIds = useMemo<string[]>(() => {
+    if (!auth.isAuthenticated || library.likedKeySet.size === 0) return [];
+    const matchedIds = new Set<string>();
+    const check = (id: string | undefined, title: string | undefined, artist: string | undefined) => {
+      if (!id || !title || !artist) return;
+      if (library.likedKeySet.has(normalizeSongKey(title, artist))) {
+        matchedIds.add(id);
+      }
+    };
+
+    for (const t of sonicQueue) check(t.id, t.title, t.artist);
+    for (const s of trendingSongs) check(s.id, s.title, s.artist);
+    for (const s of searchResultsSongs) check(s.id, s.title, s.artist);
+    for (const s of newReleasesSongs) check(s.id, s.title, s.artist);
+    if (liveSearchData?.songs) {
+      for (const s of liveSearchData.songs) check(s.id, s.title, s.artist);
+    }
+    for (const s of roomLiveSongs) check(s.id, s.title, s.artist);
+    for (const s of vibeSongs) check(s.id, s.title, s.artist);
+    for (const list of Object.values(vaultPlaylistTracksById)) {
+      for (const s of list) check(s.id, s.title, s.artist);
+    }
+    for (const e of ELSEWHERE_ARTISTS) check(e.track.id, e.track.title, e.track.artist);
+    for (const v of ON_THE_RADAR_EMERGING_VOICES) check(v.track.id, v.track.title, v.track.artist);
+    if (isNowPlayingSong && nowPlayingTrackKey) {
+      check(nowPlayingTrackKey, nowPlayingTitle, nowPlayingArtist);
+    }
+    if (isNowPlayingSong && activeTrackId) {
+      check(activeTrackId, nowPlayingTitle, nowPlayingArtist);
+    }
+    return Array.from(matchedIds);
+  }, [
+    auth.isAuthenticated,
+    library.likedKeySet,
+    sonicQueue,
+    trendingSongs,
+    searchResultsSongs,
+    newReleasesSongs,
+    liveSearchData,
+    roomLiveSongs,
+    vibeSongs,
+    vaultPlaylistTracksById,
+    isNowPlayingSong,
+    nowPlayingTrackKey,
+    activeTrackId,
+    nowPlayingTitle,
+    nowPlayingArtist,
+  ]);
+
+  const resolveTrackMetaById = useCallback(
+    (trackId: string): SongMetadataInput | null => {
+      const id = trackId.trim();
+      if (
+        isNowPlayingSong &&
+        (!id ||
+          id === nowPlayingTrackKey ||
+          id === activeTrackId ||
+          id === playerSnapshot.liveSongId ||
+          id === playerSnapshot.youtubeTrackId ||
+          id === playerSnapshot.jamendoTrackId ||
+          id === playerSnapshot.radarUploadId)
+      ) {
+        return currentSongMeta;
+      }
+      if (!id) return null;
+
+      const fromQueue = sonicQueue.find((t) => t.id === id);
+      if (fromQueue) {
+        return {
+          songTitle: fromQueue.title,
+          artist: fromQueue.artist,
+          coverUrl: fromQueue.artworkUrl || null,
+          previewUrl: fromQueue.previewUrl || null,
+          fullUrl: fromQueue.mp3Url || null,
+        };
+      }
+
+      const livePools: LiveBeatsSong[][] = [
+        trendingSongs,
+        searchResultsSongs,
+        newReleasesSongs,
+        liveSearchData?.songs ?? [],
+        roomLiveSongs,
+        vibeSongs,
+        ...Object.values(vaultPlaylistTracksById),
+      ];
+      for (const pool of livePools) {
+        const found = pool.find((s) => s.id === id);
+        if (found) {
+          return {
+            songTitle: found.title,
+            artist: found.artist,
+            coverUrl: found.cover_url || null,
+            previewUrl: found.preview_url || null,
+            fullUrl: found.audio_url || null,
+          };
+        }
+      }
+
+      const fromElsewhere = ELSEWHERE_ARTISTS.find((e) => e.track.id === id);
+      if (fromElsewhere) {
+        return {
+          songTitle: fromElsewhere.track.title,
+          artist: fromElsewhere.track.artist,
+        };
+      }
+      const fromRadar = ON_THE_RADAR_EMERGING_VOICES.find((v) => v.track.id === id);
+      if (fromRadar) {
+        return {
+          songTitle: fromRadar.track.title,
+          artist: fromRadar.track.artist,
+        };
+      }
+      const fromLiked = library.likedSongs.find((s) => s.id === id);
+      if (fromLiked) {
+        return {
+          songTitle: fromLiked.songTitle,
+          artist: fromLiked.artist,
+          coverUrl: fromLiked.coverUrl,
+          previewUrl: fromLiked.previewUrl,
+          fullUrl: fromLiked.fullUrl,
+        };
+      }
+      const fromPlaylist = library.activePlaylist?.songs.find((s) => s.id === id);
+      if (fromPlaylist) {
+        return {
+          songTitle: fromPlaylist.songTitle,
+          artist: fromPlaylist.artist,
+          coverUrl: fromPlaylist.coverUrl,
+        };
+      }
+      return null;
+    },
+    [
+      isNowPlayingSong,
+      nowPlayingTrackKey,
+      activeTrackId,
+      playerSnapshot.liveSongId,
+      playerSnapshot.youtubeTrackId,
+      playerSnapshot.jamendoTrackId,
+      playerSnapshot.radarUploadId,
+      currentSongMeta,
+      sonicQueue,
+      trendingSongs,
+      searchResultsSongs,
+      newReleasesSongs,
+      liveSearchData,
+      roomLiveSongs,
+      vibeSongs,
+      vaultPlaylistTracksById,
+      library.likedSongs,
+      library.activePlaylist,
+    ]
+  );
+
+  const handleToggleFavorite = useCallback(
+    (trackId: string) => {
+      if (!auth.isAuthenticated) {
+        auth.openLogin('Log in to like and save songs.');
+        return;
+      }
+      const meta = resolveTrackMetaById(trackId);
+      if (!meta) return;
+      void library.toggleLikeSong(meta).then((res) => {
+        if (!res.ok && res.reason === 'error' && res.message) {
+          showPopToast(res.message, 'unpop');
+        }
+      });
+    },
+    [auth, library, resolveTrackMetaById, showPopToast]
+  );
+
+  const playSongByMetadata = useCallback(
+    (song: SongMetadataInput, queue?: SongMetadataInput[]) => {
+      const toLiveSong = (item: SongMetadataInput, idx: number): LiveBeatsSong => {
+        const key = normalizeSongKey(item.songTitle, item.artist);
+        const match = sonicQueue.find((t) => normalizeSongKey(t.title, t.artist) === key);
+        const safeCover = toSafeHttpUrl(item.coverUrl);
+        const safeFull = toSafeHttpUrl(item.fullUrl);
+        const safePreview = toSafeHttpUrl(item.previewUrl);
+        return {
+          id: match?.id || `lib:${key}:${idx}`,
+          title: item.songTitle,
+          artist: item.artist,
+          cover_url:
+            safeCover ||
+            match?.artworkUrl ||
+            (match ? ROOM_COVER_MAP[toBeatsRoomKey(match.roomKey)] : '') ||
+            dailyDropCoverImg,
+          room: match ? toBeatsRoomKey(match.roomKey) : 'rnb',
+          vibe: match ? getTrackVibe(match) : 'Soul',
+          audio_url: safeFull || match?.mp3Url,
+          preview_url: safePreview || match?.previewUrl,
+          youtube_id:
+            match?.youtubeVideoId || findClientCatalogYoutubeId(item.songTitle, item.artist),
+          spotify_url: match?.spotifyUrl,
+          sourceProvider: match ? 'curated' : safeFull ? 'audius' : 'ytmusic',
+          rankScore: 50,
+          durationSec: match?.durationMs ? Math.round(match.durationMs / 1000) : undefined,
+        };
+      };
+
+      const sourceList = queue && queue.length > 0 ? queue : [song];
+      const liveQueue = sourceList.map((item, idx) => toLiveSong(item, idx));
+      const targetKey = normalizeSongKey(song.songTitle, song.artist);
+      const targetLive =
+        liveQueue.find((item) => normalizeSongKey(item.title, item.artist) === targetKey) ??
+        toLiveSong(song, 0);
+      sonicPlayerRef.current?.playLiveSong(targetLive, liveQueue);
+    },
+    [sonicQueue]
+  );
+
+  const handlePlayPopDto = useCallback(
+    (pop: PopDto) => {
+      playSongByMetadata({
+        songTitle: pop.songTitle,
+        artist: pop.artist,
+      });
+    },
+    [playSongByMetadata]
+  );
+
+  const triggerPopNowPlaying = useCallback(() => {
+    if (!hasSelectedSong || !nowPlayingTitle || !nowPlayingArtist) return;
+    const resolvedRoomKey = playerSnapshot.liveRoomKey
+      ? toBeatsRoomKey(playerSnapshot.liveRoomKey)
+      : currentTrackObj
+        ? toBeatsRoomKey(currentTrackObj.roomKey)
+        : activeRoom;
+    const resolvedRoomLabel =
+      BEATS_ROOMS.find((r) => r.key === resolvedRoomKey)?.label ?? activeRoomMeta.label;
+    void handlePopCuratedTrack({
+      trackKey: nowPlayingTrackKey,
+      roomKey: resolvedRoomKey,
+      roomTitle: resolvedRoomLabel,
+      title: nowPlayingTitle,
+      artist: nowPlayingArtist,
+      spotifyUrl: playerSnapshot.spotifyUrl,
+      youtubeVideoId: playerSnapshot.youtubeVideoId,
+      mp3Url: playerSnapshot.mp3Url,
+      coverImage: nowPlayingCover,
+    });
+  }, [
+    hasSelectedSong,
+    nowPlayingTitle,
+    nowPlayingArtist,
+    playerSnapshot.liveRoomKey,
+    playerSnapshot.spotifyUrl,
+    playerSnapshot.youtubeVideoId,
+    playerSnapshot.mp3Url,
+    currentTrackObj,
+    activeRoom,
+    activeRoomMeta.label,
+    handlePopCuratedTrack,
+    nowPlayingTrackKey,
+    nowPlayingCover,
+  ]);
 
   const isAudioOnlyNowPlaying = Boolean(
     playerSnapshot.jamendoTrackId ||
@@ -3582,7 +3683,20 @@ export function BeatsUniverseSection() {
         ? selectedVibe
         : null;
 
-  const currentPopCount = nowPlayingTrackKey ? (roomPopCounts[nowPlayingTrackKey] ?? 0) : 0;
+  const currentPopCount =
+    hasSelectedSong && nowPlayingTitle && nowPlayingArtist
+      ? library.getPopCount(nowPlayingTitle, nowPlayingArtist)
+      : 0;
+  const nowPlayingNormalizedKey =
+    nowPlayingTitle.trim() && nowPlayingArtist.trim()
+      ? normalizeSongKey(nowPlayingTitle, nowPlayingArtist)
+      : '';
+  const nowPlayingIsPopped = Boolean(
+    hasSelectedSong && library.isSongPopped(nowPlayingTitle, nowPlayingArtist)
+  );
+  const nowPlayingIsPopping = Boolean(
+    nowPlayingNormalizedKey && library.poppingSongKey === nowPlayingNormalizedKey
+  );
 
   // Lobby 3-song strip: reflects live What's Popping events OR starter curated spotlights
   const lobbyPopOrVibeTracks = useMemo(() => {
@@ -3732,6 +3846,59 @@ export function BeatsUniverseSection() {
               );
             })}
           </nav>
+        </div>
+
+        {/* My Library */}
+        <div className="pt-3 border-t border-white/[0.08]">
+          <p className="font-data text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500 px-2 mb-2">
+            My Library
+          </p>
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setCenterView('liked');
+                setMobileSidebarOpen(false);
+                scrollCenterTop();
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs font-semibold cursor-pointer transition-colors border ${
+                centerView === 'liked'
+                  ? 'bg-[#EA843D]/15 text-[#EA843D] border-[#EA843D]/40'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/[0.05] border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Heart className="w-3.5 h-3.5 text-[#EA843D] shrink-0" />
+                <span className="truncate">Liked Songs</span>
+              </span>
+              <span className="font-data text-[11px] font-bold text-zinc-400 tabular-nums">
+                {auth.isAuthenticated ? library.likedTotalElements : 0}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                library.closePlaylist();
+                setCenterView('playlists');
+                setMobileSidebarOpen(false);
+                scrollCenterTop();
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs font-semibold cursor-pointer transition-colors border ${
+                centerView === 'playlists'
+                  ? 'bg-[#EA843D]/15 text-[#EA843D] border-[#EA843D]/40'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/[0.05] border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <ListMusic className="w-3.5 h-3.5 text-[#0EA5FF] shrink-0" />
+                <span className="truncate">My Playlists</span>
+              </span>
+              <span className="font-data text-[11px] font-bold text-zinc-400 tabular-nums">
+                {auth.isAuthenticated ? library.playlists.length : 0}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Community */}
@@ -3981,58 +4148,55 @@ export function BeatsUniverseSection() {
               </button>
             )}
 
-            <button
-              type="button"
-              disabled={poppingTrackKey === nowPlayingTrackKey}
-              aria-pressed={userPoppedKeys.has(nowPlayingTrackKey)}
-              onClick={() => {
-                const resolvedRoomKey = playerSnapshot.liveRoomKey
-                  ? toBeatsRoomKey(playerSnapshot.liveRoomKey)
-                  : currentTrackObj
-                    ? toBeatsRoomKey(currentTrackObj.roomKey)
-                    : activeRoom;
-                const resolvedRoomLabel =
-                  BEATS_ROOMS.find((r) => r.key === resolvedRoomKey)?.label ??
-                  activeRoomMeta.label;
-                void handlePopCuratedTrack({
-                  trackKey: nowPlayingTrackKey,
-                  roomKey: resolvedRoomKey,
-                  roomTitle: resolvedRoomLabel,
-                  title: nowPlayingTitle,
-                  artist: nowPlayingArtist,
-                  spotifyUrl: playerSnapshot.spotifyUrl,
-                  youtubeVideoId: playerSnapshot.youtubeVideoId,
-                  mp3Url: playerSnapshot.mp3Url,
-                  coverImage: nowPlayingCover,
-                });
-              }}
-              className={`inline-flex items-center gap-1 min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
-                userPoppedKeys.has(nowPlayingTrackKey)
-                  ? 'bg-[#EA843D] border-[#EA843D] text-[#050507]'
-                  : 'bg-white/[0.06] hover:bg-[#EA843D]/20 border-white/10 hover:border-[#EA843D]/50 text-[#EA843D]'
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5" />
-              <span>POP</span>
-              <span className="font-data tabular-nums">{currentPopCount}</span>
-            </button>
+            {!playerSnapshot.isPodcast && !playerSnapshot.isAudiobook && (
+              <>
+                <button
+                  type="button"
+                  disabled={nowPlayingIsPopping || library.popCooldownSeconds > 0}
+                  aria-pressed={nowPlayingIsPopped}
+                  onClick={triggerPopNowPlaying}
+                  className={`inline-flex items-center gap-1 min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    nowPlayingIsPopped
+                      ? 'bg-[#EA843D] border-[#EA843D] text-[#050507]'
+                      : 'bg-white/[0.06] hover:bg-[#EA843D]/20 border-white/10 hover:border-[#EA843D]/50 text-[#EA843D]'
+                  }`}
+                >
+                  {nowPlayingIsPopping ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Flame className={`w-3.5 h-3.5 ${nowPlayingIsPopped ? 'fill-current' : ''}`} />
+                  )}
+                  <span>
+                    {library.popCooldownSeconds > 0 ? `${library.popCooldownSeconds}s` : 'POP'}
+                  </span>
+                  {library.popCooldownSeconds === 0 && (
+                    <span className="font-data tabular-nums">{currentPopCount}</span>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => handleToggleFavorite(nowPlayingTrackKey)}
-              aria-label="Save current track"
-              className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                favoriteIds.includes(nowPlayingTrackKey)
-                  ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
-                  : 'bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white'
-              }`}
-            >
-              <Heart
-                className={`w-3.5 h-3.5 ${
-                  favoriteIds.includes(nowPlayingTrackKey) ? 'fill-current' : ''
-                }`}
-              />
-            </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleFavorite(nowPlayingTrackKey)}
+                  aria-pressed={library.isSongLiked(nowPlayingTitle, nowPlayingArtist)}
+                  aria-label={
+                    library.isSongLiked(nowPlayingTitle, nowPlayingArtist)
+                      ? 'Remove current track from liked songs'
+                      : 'Save current track to liked songs'
+                  }
+                  className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    library.isSongLiked(nowPlayingTitle, nowPlayingArtist)
+                      ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                      : 'bg-white/[0.04] border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 ${
+                      library.isSongLiked(nowPlayingTitle, nowPlayingArtist) ? 'fill-current' : ''
+                    }`}
+                  />
+                </button>
+              </>
+            )}
           </div>
         )}
 
@@ -4081,104 +4245,20 @@ export function BeatsUniverseSection() {
             }}
             className="text-[11px] font-semibold text-[#EA843D] hover:underline shrink-0 cursor-pointer"
           >
-            All ({roomPopEvents.length})
+            All ({totalCuratedPopCount})
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
-          {roomPopEvents.length === 0 ? (
-            <div className="rounded-xl bg-[#0B0C12] border border-white/[0.07] p-4 text-center space-y-3">
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                Who&apos;s POPPING what appears here live. Hit <strong className="text-[#EA843D]">POP</strong> on any song to drop the first live pulse.
-              </p>
-              {hasSelectedSong && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handlePopCuratedTrack({
-                      trackKey: nowPlayingTrackKey,
-                      roomKey: toBeatsRoomKey(currentTrackObj?.roomKey),
-                      roomTitle: currentTrackObj?.roomLabel ?? 'R&B',
-                      title: playerSnapshot.displayTitle,
-                      artist: playerSnapshot.displayArtist,
-                      spotifyUrl: playerSnapshot.spotifyUrl,
-                      youtubeVideoId: playerSnapshot.youtubeVideoId,
-                      mp3Url: playerSnapshot.mp3Url,
-                      coverImage: nowPlayingCover,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EA843D] text-[#050507] text-xs font-bold cursor-pointer"
-                >
-                  <Flame className="w-3.5 h-3.5" />
-                  <span>POP Now Playing</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            roomPopEvents.slice(0, 14).map((ev) => {
-              const matched = sonicQueue.find((t) => t.id === ev.trackKey);
-              const matchedLiveSong: LiveBeatsSong | null =
-                !matched && (ev.mp3Url || ev.youtubeVideoId)
-                  ? {
-                      id: ev.trackKey,
-                      title: ev.title,
-                      artist: ev.artist,
-                      cover_url: ev.coverImage || ROOM_COVER_MAP[toBeatsRoomKey(ev.roomKey)],
-                      room: toBeatsRoomKey(ev.roomKey),
-                      vibe: 'Soul',
-                      audio_url: ev.mp3Url,
-                      youtube_id: ev.youtubeVideoId,
-                      spotify_url: ev.spotifyUrl,
-                      sourceProvider: 'curated',
-                      rankScore: 50,
-                    }
-                  : null;
-              const hasMatch = Boolean(
-                (matched && (matched.mp3Url || matched.youtubeVideoId || matched.previewUrl)) ||
-                  matchedLiveSong
-              );
-              return (
-                <div
-                  key={ev.id}
-                  className="rounded-xl bg-[#0B0C12] border border-white/[0.07] hover:border-white/15 p-2.5 flex items-start justify-between gap-2 transition-colors"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] text-zinc-300 leading-snug">
-                      <button
-                        type="button"
-                        onClick={() => void handleInspectUser(ev.username)}
-                        className="font-bold text-[#F5B041] hover:underline cursor-pointer"
-                      >
-                        {ev.username}
-                      </button>{' '}
-                      <span className="text-zinc-400">POPPED</span>{' '}
-                      <span className="font-semibold text-white">{ev.title}</span>
-                    </p>
-                    <p className="font-data text-[10px] text-zinc-500 mt-1 truncate">
-                      {ev.artist} · {ev.roomTitle} · {formatPopTime(ev.poppedAt)}
-                    </p>
-                  </div>
-
-                  {hasMatch && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (matched) {
-                          handlePlayTrackInMode(ev.trackKey, 'anibeats');
-                        } else if (matchedLiveSong) {
-                          sonicPlayerRef.current?.playLiveSong(matchedLiveSong, [matchedLiveSong]);
-                        }
-                      }}
-                      aria-label={`Play ${ev.title}`}
-                      className="w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-[#EA843D] text-white hover:text-[#050507] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                    >
-                      <Play className="w-3 h-3 fill-current" />
-                    </button>
-                  )}
-                </div>
-              );
-            })
-          )}
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+          <PopsFeedSection
+            variant="compact"
+            hasSelectedSong={isNowPlayingSong}
+            nowPlayingTitle={nowPlayingTitle}
+            nowPlayingArtist={nowPlayingArtist}
+            currentPopCount={currentPopCount}
+            onPopNowPlaying={triggerPopNowPlaying}
+            onPlayPop={handlePlayPopDto}
+          />
         </div>
       </div>
     </div>
@@ -4891,102 +4971,187 @@ export function BeatsUniverseSection() {
               </span>
             </button>
 
-          <div ref={profileMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setProfileMenuOpen((prev) => !prev)}
-              aria-expanded={profileMenuOpen}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0E14] border border-white/10 hover:border-[#EA843D]/45 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              {activeUserProfile?.rank.tier === 'music_legend' ? (
-                <Crown className="w-3.5 h-3.5 text-[#F5B041]" aria-hidden="true" />
-              ) : (
-                <User className="w-3.5 h-3.5 text-[#EA843D]" aria-hidden="true" />
-              )}
-              <span
-                className={`hidden md:inline max-w-[110px] truncate ${
-                  activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : ''
-                }`}
+          {!auth.isAuthenticated || !auth.user ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => auth.openLogin()}
+                className="inline-flex items-center justify-center min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0E14] border border-white/12 hover:border-[#EA843D]/50 text-zinc-100 hover:text-white text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
               >
-                {beatsUsername}
-              </span>
-            </button>
-
-            {profileMenuOpen && (
-              <div className="absolute right-0 top-11 w-64 rounded-2xl bg-[#0A0C12] border border-white/10 p-3 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.92)] z-50 space-y-1">
-                <div className="px-2 pb-2 mb-1 border-b border-white/[0.08]">
-                  <p
-                    className={`text-sm font-bold truncate ${
-                      activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : 'text-white'
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={() => auth.openSignup()}
+                className="inline-flex items-center justify-center min-h-[36px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#EA843D] to-[#FF6B1A] hover:brightness-110 text-[#08080A] text-xs font-bold whitespace-nowrap cursor-pointer transition-all"
+              >
+                Sign Up
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div ref={profileMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((prev) => !prev)}
+                  aria-expanded={profileMenuOpen}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0E14] border border-white/10 hover:border-[#EA843D]/45 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  {activeUserProfile?.rank.tier === 'music_legend' ? (
+                    <Crown className="w-3.5 h-3.5 text-[#F5B041]" aria-hidden="true" />
+                  ) : (
+                    <User className="w-3.5 h-3.5 text-[#EA843D]" aria-hidden="true" />
+                  )}
+                  <span
+                    className={`max-w-[96px] sm:max-w-[120px] truncate ${
+                      activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : ''
                     }`}
                   >
-                    {beatsUsername}
-                  </p>
-                  <p className="font-data text-[11px] text-zinc-400 tabular-nums">
-                    {activeUserProfile
-                      ? `${activeUserProfile.rank.title} · ${activeUserProfile.points} pts`
-                      : 'Listener Profile'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    void handleInspectUser(beatsUsername);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
-                >
-                  <User className="w-3.5 h-3.5 text-[#EA843D]" />
-                  <span>Open Listener Profile</span>
+                    {auth.user.username}
+                  </span>
                 </button>
 
-                {activeUserProfile?.rank.hasCertificate && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      handleOpenCertificate(activeUserProfile);
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#F5B041] hover:bg-white/[0.05] cursor-pointer text-left"
-                  >
-                    <Award className="w-3.5 h-3.5" />
-                    <span>Music Legend Certificate</span>
-                  </button>
+                {profileMenuOpen && (
+                  <div className="absolute right-0 top-11 w-64 rounded-2xl bg-[#0A0C12] border border-white/10 p-3 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.92)] z-50 space-y-1">
+                    <div className="px-2 pb-2 mb-1 border-b border-white/[0.08]">
+                      <p
+                        className={`text-sm font-bold truncate ${
+                          activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : 'text-white'
+                        }`}
+                      >
+                        {auth.user.username}
+                      </p>
+                      <p className="font-data text-[11px] text-zinc-400 tabular-nums">
+                        {activeUserProfile
+                          ? `${activeUserProfile.rank.title} · ${activeUserProfile.points} pts`
+                          : 'Listener Profile'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        void handleInspectUser(auth.user?.username || beatsUsername);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
+                    >
+                      <User className="w-3.5 h-3.5 text-[#EA843D]" />
+                      <span>Open Listener Profile</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setCenterView('liked');
+                        scrollCenterTop();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Heart className="w-3.5 h-3.5 text-[#EA843D]" />
+                        <span>Liked Songs</span>
+                      </span>
+                      <span className="font-data text-[11px] text-zinc-400 tabular-nums">
+                        {library.likedTotalElements}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        library.closePlaylist();
+                        setCenterView('playlists');
+                        scrollCenterTop();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ListMusic className="w-3.5 h-3.5 text-[#0EA5FF]" />
+                        <span>My Playlists</span>
+                      </span>
+                      <span className="font-data text-[11px] text-zinc-400 tabular-nums">
+                        {library.playlists.length}
+                      </span>
+                    </button>
+
+                    {activeUserProfile?.rank.hasCertificate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          handleOpenCertificate(activeUserProfile);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#F5B041] hover:bg-white/[0.05] cursor-pointer text-left"
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        <span>Music Legend Certificate</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setQueueDrawerOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ListMusic className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>Queue &amp; Saved</span>
+                      </span>
+                      <span className="font-data text-[11px] text-zinc-400 tabular-nums">
+                        {library.likedTotalElements}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setCenterView('leaderboard');
+                        scrollCenterTop();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
+                    >
+                      <Trophy className="w-3.5 h-3.5 text-[#F5B041]" />
+                      <span>View BEATS Leaderboard</span>
+                    </button>
+
+                    <div className="pt-1 mt-1 border-t border-white/[0.08]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          void auth.logout();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-red-300 hover:bg-red-500/10 cursor-pointer text-left"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Logout</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    setQueueDrawerOpen(true);
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
-                >
-                  <span className="flex items-center gap-2">
-                    <ListMusic className="w-3.5 h-3.5 text-[#0EA5FF]" />
-                    <span>Queue &amp; Saved</span>
-                  </span>
-                  <span className="font-data text-[11px] text-zinc-400 tabular-nums">
-                    {favoriteIds.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    setCenterView('leaderboard');
-                    scrollCenterTop();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
-                >
-                  <Trophy className="w-3.5 h-3.5 text-[#F5B041]" />
-                  <span>View BEATS Leaderboard</span>
-                </button>
               </div>
-            )}
-          </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  void auth.logout();
+                }}
+                aria-label="Logout"
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#0D0E14] border border-white/10 hover:border-red-400/50 text-zinc-300 hover:text-red-200 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            </div>
+          )}
         </div>
         </div>
 
@@ -5496,6 +5661,28 @@ export function BeatsUniverseSection() {
                                     <span className="font-data tabular-nums">{popCount}</span>
                                   </button>
 
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleFavorite(track.id)}
+                                    aria-pressed={favoriteIds.includes(track.id)}
+                                    aria-label={
+                                      favoriteIds.includes(track.id)
+                                        ? `Remove ${track.title} from liked songs`
+                                        : `Like ${track.title}`
+                                    }
+                                    className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                      favoriteIds.includes(track.id)
+                                        ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                                        : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                                    }`}
+                                  >
+                                    <Heart
+                                      className={`w-3.5 h-3.5 ${
+                                        favoriteIds.includes(track.id) ? 'fill-current' : ''
+                                      }`}
+                                    />
+                                  </button>
+
                                   {canPlayTrack && (
                                     <button
                                       type="button"
@@ -5788,6 +5975,28 @@ export function BeatsUniverseSection() {
                                             {popCount}
                                           </span>
                                         )}
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleFavorite(song.id)}
+                                        aria-pressed={favoriteIds.includes(song.id)}
+                                        aria-label={
+                                          favoriteIds.includes(song.id)
+                                            ? `Remove ${song.title} from liked songs`
+                                            : `Like ${song.title}`
+                                        }
+                                        className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                          favoriteIds.includes(song.id)
+                                            ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                                            : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                                        }`}
+                                      >
+                                        <Heart
+                                          className={`w-3 h-3 ${
+                                            favoriteIds.includes(song.id) ? 'fill-current' : ''
+                                          }`}
+                                        />
                                       </button>
 
                                       <OfflineDownloadButton
@@ -6098,6 +6307,28 @@ export function BeatsUniverseSection() {
                                   >
                                     <Flame className="w-3 h-3" />
                                     <span className="font-data tabular-nums">{popCount}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleFavorite(item.trackKey)}
+                                    aria-pressed={favoriteIds.includes(item.trackKey)}
+                                    aria-label={
+                                      favoriteIds.includes(item.trackKey)
+                                        ? `Remove ${item.title} from liked songs`
+                                        : `Like ${item.title}`
+                                    }
+                                    className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                      favoriteIds.includes(item.trackKey)
+                                        ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                                        : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                                    }`}
+                                  >
+                                    <Heart
+                                      className={`w-3.5 h-3.5 ${
+                                        favoriteIds.includes(item.trackKey) ? 'fill-current' : ''
+                                      }`}
+                                    />
                                   </button>
 
                                   <button
@@ -6935,6 +7166,28 @@ export function BeatsUniverseSection() {
                                     )}
                                   </button>
 
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleFavorite(song.id)}
+                                    aria-pressed={favoriteIds.includes(song.id)}
+                                    aria-label={
+                                      favoriteIds.includes(song.id)
+                                        ? `Remove ${song.title} from liked songs`
+                                        : `Like ${song.title}`
+                                    }
+                                    className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                      favoriteIds.includes(song.id)
+                                        ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                                        : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                                    }`}
+                                  >
+                                    <Heart
+                                      className={`w-3 h-3 ${
+                                        favoriteIds.includes(song.id) ? 'fill-current' : ''
+                                      }`}
+                                    />
+                                  </button>
+
                                   <OfflineDownloadButton
                                     target={{ kind: 'song', song }}
                                     compact
@@ -7642,6 +7895,49 @@ export function BeatsUniverseSection() {
                     })()
                   )}
                 </motion.div>
+              ) : centerView === 'liked' ? (
+                /* MY LIBRARY: LIKED SONGS */
+                <motion.div
+                  key="center-liked"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="pb-6"
+                >
+                  <LikedSongsSection
+                    onBackToLobby={goToLobby}
+                    activeTitle={nowPlayingTitle}
+                    activeArtist={nowPlayingArtist}
+                    isPlaying={isCurrentPlaying}
+                    onPlaySong={playSongByMetadata}
+                    onTogglePlayPause={() => sonicPlayerRef.current?.togglePlay()}
+                    fallbackCover={dailyDropCoverImg}
+                    onNotify={showPopToast}
+                  />
+                </motion.div>
+              ) : centerView === 'playlists' ? (
+                /* MY LIBRARY: PLAYLISTS */
+                <motion.div
+                  key="center-playlists"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="pb-6"
+                >
+                  <MyPlaylistsSection
+                    onBackToLobby={goToLobby}
+                    currentSong={currentSongMeta}
+                    activeTitle={nowPlayingTitle}
+                    activeArtist={nowPlayingArtist}
+                    isPlaying={isCurrentPlaying}
+                    onPlaySong={playSongByMetadata}
+                    onTogglePlayPause={() => sonicPlayerRef.current?.togglePlay()}
+                    fallbackCover={dailyDropCoverImg}
+                    onNotify={showPopToast}
+                  />
+                </motion.div>
               ) : centerView === 'popping' ? (
                 /* COMMUNITY: WHAT'S POPPING VIEW */
                 <motion.div
@@ -7650,169 +7946,18 @@ export function BeatsUniverseSection() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                  className="space-y-5 pb-6"
+                  className="pb-6"
                 >
-                  <div className="rounded-2xl bg-[#0A0C12] border border-white/[0.08] p-5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={goToLobby}
-                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5 text-[#EA843D]" />
-                        <span>Back to Lobby</span>
-                      </button>
-                      <div>
-                        <p className="font-data text-[10px] font-bold uppercase tracking-[0.16em] text-[#EA843D]">
-                          Live Curated Feed · +2 Leaderboard Points Per POP
-                        </p>
-                        <h2 className="text-xl sm:text-2xl font-extrabold text-white">
-                          What&apos;s Popping Across ANIBEATS
-                        </h2>
-                      </div>
-                    </div>
-
-                    {hasSelectedSong && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handlePopCuratedTrack({
-                            trackKey: nowPlayingTrackKey,
-                            roomKey: toBeatsRoomKey(currentTrackObj?.roomKey),
-                            roomTitle: currentTrackObj?.roomLabel ?? 'R&B',
-                            title: playerSnapshot.displayTitle,
-                            artist: playerSnapshot.displayArtist,
-                            spotifyUrl: playerSnapshot.spotifyUrl,
-                            youtubeVideoId: playerSnapshot.youtubeVideoId,
-                            mp3Url: playerSnapshot.mp3Url,
-                            coverImage: nowPlayingCover,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#EA843D] hover:bg-[#F59A55] text-[#050507] text-xs font-bold cursor-pointer"
-                      >
-                        <Flame className="w-3.5 h-3.5" />
-                        <span>POP Now Playing</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {roomPopEvents.length === 0 ? (
-                    <div className="rounded-2xl bg-[#0A0C12] border border-white/[0.08] p-10 text-center space-y-3">
-                      <Flame className="w-8 h-8 text-[#EA843D] mx-auto" />
-                      <p className="text-sm font-semibold text-white">
-                        No room tracks popped yet.
-                      </p>
-                      <p className="text-xs text-zinc-400 max-w-md mx-auto">
-                        Click POP on any song inside the rooms or in the Right Now Playing panel to start the live community stream.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {roomPopEvents.map((ev) => {
-                        const matched = sonicQueue.find((t) => t.id === ev.trackKey);
-                        const matchedLiveSong: LiveBeatsSong | null =
-                          !matched
-                            ? {
-                                id: ev.trackKey,
-                                title: ev.title,
-                                artist: ev.artist,
-                                cover_url:
-                                  ev.coverImage || ROOM_COVER_MAP[toBeatsRoomKey(ev.roomKey)],
-                                room: toBeatsRoomKey(ev.roomKey),
-                                vibe: 'Soul',
-                                audio_url: ev.mp3Url,
-                                youtube_id: ev.youtubeVideoId,
-                                spotify_url: ev.spotifyUrl,
-                                sourceProvider: 'curated',
-                                rankScore: 50,
-                              }
-                            : null;
-                        const isPlayingThisEv =
-                          (activeTrackId === ev.trackKey ||
-                            playerSnapshot.liveSongId === ev.trackKey) &&
-                          isCurrentPlaying;
-                        const isPoppedEv = userPoppedKeys.has(ev.trackKey);
-                        const evPopCount = roomPopCounts[ev.trackKey] ?? 1;
-                        return (
-                          <div
-                            key={ev.id}
-                            className="rounded-xl bg-[#0A0C12] border border-white/[0.08] p-3.5 h-full flex items-center justify-between gap-3 min-w-0"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="font-data text-[10px] font-semibold uppercase tracking-wider text-[#EA843D] truncate">
-                                {ev.roomTitle} · {formatPopTime(ev.poppedAt)}
-                              </p>
-                              <p className="text-sm font-bold text-white truncate mt-0.5">
-                                {ev.title}
-                              </p>
-                              <p className="text-xs text-zinc-400 truncate">{ev.artist}</p>
-                              <button
-                                type="button"
-                                onClick={() => void handleInspectUser(ev.username)}
-                                className="font-data text-[11px] text-[#F5B041] hover:underline mt-1 cursor-pointer truncate max-w-full"
-                              >
-                                POPPED by {ev.username}
-                              </button>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                aria-pressed={isPoppedEv}
-                                onClick={() =>
-                                  void handlePopCuratedTrack({
-                                    trackKey: ev.trackKey,
-                                    roomKey: toBeatsRoomKey(ev.roomKey),
-                                    roomTitle: ev.roomTitle,
-                                    title: ev.title,
-                                    artist: ev.artist,
-                                    spotifyUrl: ev.spotifyUrl,
-                                    youtubeVideoId: ev.youtubeVideoId,
-                                    mp3Url: ev.mp3Url,
-                                    coverImage: ev.coverImage,
-                                  })
-                                }
-                                aria-label={isPoppedEv ? `Un-POP ${ev.title}` : `POP ${ev.title}`}
-                                className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
-                                  isPoppedEv
-                                    ? 'bg-[#EA843D] border-[#EA843D] text-[#050507]'
-                                    : 'bg-white/[0.05] border-white/10 hover:border-[#EA843D]/50 text-[#EA843D]'
-                                }`}
-                              >
-                                <Flame className="w-3.5 h-3.5" />
-                                <span className="font-data tabular-nums">{evPopCount}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isPlayingThisEv) {
-                                    sonicPlayerRef.current?.togglePlay();
-                                    return;
-                                  }
-                                  if (matched) {
-                                    handlePlayTrackInMode(ev.trackKey, 'anibeats');
-                                  } else if (matchedLiveSong) {
-                                    sonicPlayerRef.current?.playLiveSong(matchedLiveSong, [
-                                      matchedLiveSong,
-                                    ]);
-                                  }
-                                }}
-                                aria-label={isPlayingThisEv ? `Pause ${ev.title}` : `Play ${ev.title}`}
-                                className="w-9 h-9 rounded-lg bg-[#EA843D] hover:bg-[#F59A55] text-[#050507] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                              >
-                                {isPlayingThisEv ? (
-                                  <Pause className="w-4 h-4 fill-current" />
-                                ) : (
-                                  <Play className="w-4 h-4 fill-current" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <PopsFeedSection
+                    variant="full"
+                    onBackToLobby={goToLobby}
+                    hasSelectedSong={isNowPlayingSong}
+                    nowPlayingTitle={nowPlayingTitle}
+                    nowPlayingArtist={nowPlayingArtist}
+                    currentPopCount={currentPopCount}
+                    onPopNowPlaying={triggerPopNowPlaying}
+                    onPlayPop={handlePlayPopDto}
+                  />
                 </motion.div>
               ) : (
                 /* COMMUNITY: BEATS LEADERBOARD VIEW */
@@ -8013,7 +8158,7 @@ export function BeatsUniverseSection() {
           artistOverride={nowPlayingArtist}
           artworkOverride={nowPlayingCover}
           queueLabel={selectedVibe !== 'All' ? selectedVibe : undefined}
-          isFavorite={favoriteIds.includes(nowPlayingTrackKey)}
+          isFavorite={isNowPlayingSong && library.isSongLiked(nowPlayingTitle, nowPlayingArtist)}
           favoriteIds={favoriteIds}
           queueDrawerOpen={queueDrawerOpen}
           wantToReadItems={wantToReadList}
@@ -8029,11 +8174,13 @@ export function BeatsUniverseSection() {
               : []
           }
           popCount={currentPopCount}
-          isPoppedCurrent={userPoppedKeys.has(nowPlayingTrackKey)}
-          isPoppingCurrent={poppingTrackKey === nowPlayingTrackKey}
+          isPoppedCurrent={nowPlayingIsPopped}
+          isPoppingCurrent={nowPlayingIsPopping}
+          popCooldownSeconds={library.popCooldownSeconds}
+          showPopCount={auth.isAuthenticated}
           spotifyEmbedHostRef={spotifyEmbedHostRef}
           onSelectMode={(mode) => sonicPlayerRef.current?.setMode(mode)}
-          onToggleFavorite={handleToggleFavorite}
+          onToggleFavorite={(id) => handleToggleFavorite(id || nowPlayingTrackKey)}
           onTogglePlay={() => sonicPlayerRef.current?.togglePlay()}
           onPrev={() => sonicPlayerRef.current?.prevTrack()}
           onNext={() => sonicPlayerRef.current?.nextTrack()}
@@ -8158,24 +8305,34 @@ export function BeatsUniverseSection() {
           onExit={() => setStudyModeOpen(false)}
         />
       )}
-      {/* Unified POP Feedback Toast ("POPPED 🔥" / "Un-POPPED") */}
-      {popToast && (
+      {/* Unified POP Feedback Toast & Live 429 Cooldown Banner */}
+      {(popToast || library.popCooldownSeconds > 0) && (
         <div
-          key={popToast.id}
+          key={popToast ? popToast.id : 'pop-cooldown'}
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 sm:bottom-24 right-4 sm:right-6 z-50 pointer-events-none"
+          className="fixed bottom-24 sm:bottom-24 right-4 sm:right-6 z-50 pointer-events-none flex flex-col items-end gap-2"
         >
-          <div
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-extrabold tracking-wide shadow-[0_14px_34px_-12px_rgba(0,0,0,0.92)] ${
-              popToast.kind === 'pop'
-                ? 'bg-[#140E09] border-[#EA843D] text-white'
-                : 'bg-[#0A0C12] border-white/15 text-zinc-300'
-            }`}
-          >
-            <Flame className="w-3.5 h-3.5 text-[#EA843D] shrink-0" />
-            <span>{popToast.message}</span>
-          </div>
+          {library.popCooldownSeconds > 0 && (
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#F5B041]/50 bg-[#141008] text-[#F5B041] text-xs font-bold tracking-wide shadow-[0_14px_34px_-12px_rgba(0,0,0,0.92)]">
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-data tabular-nums">
+                Slow down, try again in a bit · {library.popCooldownSeconds}s
+              </span>
+            </div>
+          )}
+          {popToast && (
+            <div
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-extrabold tracking-wide shadow-[0_14px_34px_-12px_rgba(0,0,0,0.92)] ${
+                popToast.kind === 'pop'
+                  ? 'bg-[#140E09] border-[#EA843D] text-white'
+                  : 'bg-[#0A0C12] border-white/15 text-zinc-300'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 text-[#EA843D] shrink-0" />
+              <span>{popToast.message}</span>
+            </div>
+          )}
         </div>
       )}
     </section>
