@@ -11,7 +11,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Check, Eye, EyeOff, X } from 'lucide-react';
 import { useAnibeatsAuth } from '../../context/AnibeatsAuthContext';
 import { BACKEND_API_URL } from '../../services/anibeatsBackendApi';
-import { cancelGoogleOneTap, GoogleSignInButton } from './GoogleSignInButton';
+import {
+  cancelGoogleOneTap,
+  clearGoogleAuthErrorState,
+  GoogleSignInButton,
+  type GoogleAuthErrorSource,
+} from './GoogleSignInButton';
 import { AfricanGradedRule, OrbitalIdentityMark } from './OrbitalIdentityMark';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
@@ -289,25 +294,53 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     [isSignup, password]
   );
 
+  const handleClose = useCallback(() => {
+    setFormError(null);
+    setFieldErrors({});
+    clearGoogleAuthErrorState();
+    cancelGoogleOneTap();
+    closeAuthModal();
+  }, [closeAuthModal]);
+
+  const handleSelectMode = useCallback(
+    (nextMode: ActiveAuthMode) => {
+      setFormError(null);
+      setFieldErrors({});
+      clearGoogleAuthErrorState();
+      if (nextMode === 'login') {
+        openLogin(authModalNotice ?? undefined);
+      } else {
+        openSignup(authModalNotice ?? undefined);
+      }
+    },
+    [authModalNotice, openLogin, openSignup]
+  );
+
   useEffect(() => {
     setPassword('');
     setConfirmPassword('');
     setFormError(null);
     setFieldErrors({});
+    clearGoogleAuthErrorState();
     if (authModalPrefillEmail) {
       setEmail(authModalPrefillEmail);
     }
-  }, [mode, authModalPrefillEmail]);
+    return () => {
+      setFormError(null);
+      setFieldErrors({});
+      clearGoogleAuthErrorState();
+    };
+  }, [mode, isOpen, authModalPrefillEmail]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && (!submitting || serverWake.active)) {
-        closeAuthModal();
+        handleClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [submitting, serverWake.active, closeAuthModal]);
+  }, [submitting, serverWake.active, handleClose]);
 
   // Real lightweight /api/health check so the left-panel SERVER readout reflects actual backend state.
   useEffect(() => {
@@ -394,9 +427,13 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     [loginWithGoogle]
   );
 
-  const handleGoogleError = useCallback((message: string) => {
-    setFormError(message);
-  }, []);
+  const handleGoogleError = useCallback(
+    (message: string, source: GoogleAuthErrorSource) => {
+      if (source !== 'button' || !isOpen) return;
+      setFormError(message);
+    },
+    [isOpen]
+  );
 
   const handleGoogleInteractionStart = useCallback(() => {
     setFormError((prev) => (prev && /google/i.test(prev) ? null : prev));
@@ -521,7 +558,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
       aria-labelledby="anibeats-auth-modal-title"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && canClose) {
-          closeAuthModal();
+          handleClose();
         }
       }}
     >
@@ -550,7 +587,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
           </div>
           <button
             type="button"
-            onClick={closeAuthModal}
+            onClick={handleClose}
             disabled={!canClose}
             aria-label="Close authentication modal"
             className="w-7 h-7 rounded-[6px] border border-white/[0.1] inline-flex items-center justify-center text-zinc-400 hover:text-[#F4F2EE] hover:border-white/25 hover:bg-white/[0.04] cursor-pointer disabled:opacity-40 transition-colors focus-visible:outline-2 focus-visible:outline-[#3EB46D] focus-visible:outline-offset-2 shrink-0"
@@ -629,7 +666,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
               </div>
               <button
                 type="button"
-                onClick={closeAuthModal}
+                onClick={handleClose}
                 disabled={!canClose}
                 aria-label="Close authentication modal"
                 className="hidden md:inline-flex w-7 h-7 rounded-[6px] border border-white/[0.1] items-center justify-center text-zinc-400 hover:text-[#F4F2EE] hover:border-white/25 hover:bg-white/[0.04] cursor-pointer disabled:opacity-40 transition-colors focus-visible:outline-2 focus-visible:outline-[#3EB46D] focus-visible:outline-offset-2 shrink-0"
@@ -649,7 +686,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
                 role="tab"
                 aria-selected={!isSignup}
                 disabled={submitting}
-                onClick={() => openLogin(authModalNotice ?? undefined)}
+                onClick={() => handleSelectMode('login')}
                 className={`relative py-1.5 rounded-[4px] text-[12px] font-medium cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[#3EB46D] focus-visible:outline-offset-1 ${
                   !isSignup ? 'text-[#F4F2EE]' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
@@ -670,7 +707,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
                 role="tab"
                 aria-selected={isSignup}
                 disabled={submitting}
-                onClick={() => openSignup(authModalNotice ?? undefined)}
+                onClick={() => handleSelectMode('signup')}
                 className={`relative py-1.5 rounded-[4px] text-[12px] font-medium cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[#3EB46D] focus-visible:outline-offset-1 ${
                   isSignup ? 'text-[#F4F2EE]' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
@@ -922,8 +959,9 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
 export function AnibeatsAuthModal() {
   const { authModalMode, isAuthenticated } = useAnibeatsAuth();
 
-  // Immediately cancel Google One Tap whenever the modal closes or the user logs in.
+  // Clear stale Google error state on open/close/tab switch, and cancel One Tap when closed or logged in.
   useEffect(() => {
+    clearGoogleAuthErrorState();
     if (!authModalMode || isAuthenticated) {
       cancelGoogleOneTap();
     }
