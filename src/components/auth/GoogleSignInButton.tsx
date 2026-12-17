@@ -5,16 +5,10 @@ const GSI_LOAD_TIMEOUT_MS = 10_000;
 const GSI_MIN_BUTTON_WIDTH = 200;
 const GSI_MAX_BUTTON_WIDTH = 400;
 const RESIZE_DEBOUNCE_MS = 150;
-const BUTTON_CLICK_ERROR_WINDOW_MS = 1500;
-const POPUP_BLOCKED_CONFIRM_DELAY_MS = 120;
-const POPUP_BLOCKED_MESSAGE =
-  'Google sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
-
-export type GoogleAuthErrorSource = 'one_tap' | 'button' | 'passive';
+const ONE_TAP_PROMPT_DELAY_MS = 100;
 
 interface GoogleCredentialResponse {
   credential?: string;
-  select_by?: string;
 }
 
 interface GoogleIdInitializeConfig {
@@ -84,115 +78,16 @@ function sanitizeGsiText(raw: string): string {
     .trim();
 }
 
-interface CachedConfigError {
-  code: string;
-  friendly: string;
-}
-
-interface ReportedGsiError {
-  source: GoogleAuthErrorSource;
-  code: string;
-  reason: string;
-  friendly?: string;
-}
-
-function stripUrls(raw: string): string {
-  return raw.replace(/https?:\/\/\S+/gi, ' ').trim();
-}
-
-function isOneTapOrFedCmLog(messageWithoutUrls: string): boolean {
-  return /fedcm|one[\s_-]?tap|credential_picker|check credential status|user is not signed in|opted out|prompt ui status|cool down|rrm/i.test(
-    messageWithoutUrls
-  );
-}
-
-function matchConfigGsiError(messageWithoutUrls: string): CachedConfigError | null {
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'this site';
-  if (/origin is not allowed/i.test(messageWithoutUrls)) {
-    return {
-      code: 'origin_not_allowed',
-      friendly: `Google sign-in is not allowed for ${origin}. Add this origin in Google Cloud Console or sign in with email.`,
-    };
-  }
-  if (/client id is not found|not allowed to use google sign in/i.test(messageWithoutUrls)) {
-    return {
-      code: 'invalid_client_id',
-      friendly: 'Google sign-in is not configured properly for this site. Please use email login.',
-    };
-  }
-  if (/only allowed with https/i.test(messageWithoutUrls)) {
-    return {
-      code: 'https_required',
-      friendly: 'Google sign-in requires a secure HTTPS connection. Please use email login.',
-    };
-  }
-  if (/does not support web view/i.test(messageWithoutUrls)) {
-    return {
-      code: 'webview_unsupported',
-      friendly:
-        'Google sign-in is not supported in this in-app browser. Open this site in your main browser or use email.',
-    };
-  }
-  if (/browser is not supported/i.test(messageWithoutUrls)) {
-    return {
-      code: 'browser_unsupported',
-      friendly:
-        'Google sign-in is not supported in this browser. Please try another browser or use email.',
-    };
-  }
-  return null;
-}
-
 // Module-level singletons so google.accounts.id.initialize() runs strictly once per page load.
 // Calling initialize() repeatedly wipes Google's internal button registry and breaks clicks.
 let gsiScriptPromise: Promise<GoogleAccountsId> | null = null;
 let initializedClientId: string | null = null;
 let activeCredentialHandler: ((idToken: string) => void) | null = null;
-let activeErrorHandler: ((message: string, source: GoogleAuthErrorSource) => void) | null = null;
-let cachedConfigError: CachedConfigError | null = null;
 
 // One Tap lifecycle guards: respect dismissal cooldown and prevent duplicate prompts across tab switches.
 let oneTapSuppressedThisSession = false;
 let oneTapCurrentlyActive = false;
 let oneTapCancelGeneration = 0;
-
-// Explicit button-click tracking & error-reset generation so passive/One Tap logs never surface as UI errors.
-let errorResetGeneration = 0;
-let lastConfirmedButtonClickAt = 0;
-let lastConfirmedButtonClickGeneration = -1;
-let lastSlotInteractionAt = 0;
-let lastSlotInteractionGeneration = -1;
-let pendingPopupErrorTimer: number | null = null;
-
-const ONE_TAP_PROMPT_DELAY_MS = 100;
-
-function cancelPendingPopupError(): void {
-  if (pendingPopupErrorTimer !== null && typeof window !== 'undefined') {
-    window.clearTimeout(pendingPopupErrorTimer);
-    pendingPopupErrorTimer = null;
-  }
-}
-
-export function clearGoogleAuthErrorState(): void {
-  errorResetGeneration += 1;
-  lastConfirmedButtonClickAt = 0;
-  lastConfirmedButtonClickGeneration = -1;
-  lastSlotInteractionAt = 0;
-  lastSlotInteractionGeneration = -1;
-  cancelPendingPopupError();
-}
-
-function recordConfirmedButtonClick(): void {
-  lastConfirmedButtonClickAt = Date.now();
-  lastConfirmedButtonClickGeneration = errorResetGeneration;
-  lastSlotInteractionAt = lastConfirmedButtonClickAt;
-  lastSlotInteractionGeneration = errorResetGeneration;
-}
-
-function recordSlotInteraction(): void {
-  lastSlotInteractionAt = Date.now();
-  lastSlotInteractionGeneration = errorResetGeneration;
-}
 
 export function cancelGoogleOneTap(): void {
   oneTapCancelGeneration += 1;
@@ -204,163 +99,6 @@ export function cancelGoogleOneTap(): void {
   } catch {
     // Ignore cancellation errors when no prompt is currently open.
   }
-}
-
-let consoleListenerCount = 0;
-let originalConsoleError: typeof console.error | null = null;
-
-function reportGsiError({ source, code, reason, friendly }: ReportedGsiError) {
-  const payload = {
-    source,
-    code,
-    reason: sanitizeGsiText(reason),
-    origin: typeof window !== 'undefined' ? window.location.origin : '',
-  };
-
-  if (source === 'one_tap') {
-    console.debug('[ANIBEATS Auth] Google One Tap event (silent):', payload);
-    return;
-  }
-
-  const logger = originalConsoleError ?? console.error.bind(console);
-  logger('[ANIBEATS Auth] Google Sign-In error:', payload);
-
-  // Only explicit user-triggered official button errors may display in the modal UI.
-  if (source !== 'button' || !friendly) {
-    return;
-  }
-
-  const capturedGeneration = errorResetGeneration;
-  queueMicrotask(() => {
-    if (capturedGeneration !== errorResetGeneration) return;
-    activeErrorHandler?.(friendly, 'button');
-  });
-}
-
-function schedulePopupBlockedCheck(rawMessage: string): void {
-  if (typeof window === 'undefined') return;
-  const capturedAt = Date.now();
-  const capturedGeneration = errorResetGeneration;
-  cancelPendingPopupError();
-
-  // Delay briefly so renderButton's synchronous click_listener (and any fallback popup focus) settles first.
-  pendingPopupErrorTimer = window.setTimeout(() => {
-    pendingPopupErrorTimer = null;
-    if (capturedGeneration !== errorResetGeneration) return;
-
-    const confirmedByButtonClick =
-      lastConfirmedButtonClickGeneration === capturedGeneration &&
-      lastConfirmedButtonClickAt > 0 &&
-      Math.abs(lastConfirmedButtonClickAt - capturedAt) <= BUTTON_CLICK_ERROR_WINDOW_MS;
-
-    if (!confirmedByButtonClick) {
-      reportGsiError({
-        source: oneTapCurrentlyActive ? 'one_tap' : 'passive',
-        code: 'popup_blocked_without_button_click',
-        reason: rawMessage,
-      });
-      return;
-    }
-
-    // If a fallback popup window actually opened and received focus, do not show a false popup-blocked error.
-    if (typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus()) {
-      console.debug('[ANIBEATS Auth] Google popup window already took focus; suppressing popup-blocked alert.');
-      return;
-    }
-
-    reportGsiError({
-      source: 'button',
-      code: 'popup_blocked',
-      reason: rawMessage,
-      friendly: POPUP_BLOCKED_MESSAGE,
-    });
-  }, POPUP_BLOCKED_CONFIRM_DELAY_MS);
-}
-
-function handleGsiConsoleError(joined: string): void {
-  if (!joined.includes('[GSI_LOGGER]')) {
-    return;
-  }
-  const withoutUrls = stripUrls(joined);
-
-  if (isOneTapOrFedCmLog(withoutUrls)) {
-    reportGsiError({
-      source: 'one_tap',
-      code: 'one_tap_log',
-      reason: joined,
-    });
-    return;
-  }
-
-  // Only match Google's exact window.open failure message; require explicit button click confirmation.
-  if (/failed to open popup window/i.test(withoutUrls)) {
-    schedulePopupBlockedCheck(joined);
-    return;
-  }
-
-  if (/button entry was not found/i.test(withoutUrls)) {
-    const clickedSlotRecently =
-      lastSlotInteractionGeneration === errorResetGeneration &&
-      lastSlotInteractionAt > 0 &&
-      Date.now() - lastSlotInteractionAt <= BUTTON_CLICK_ERROR_WINDOW_MS;
-
-    reportGsiError({
-      source: clickedSlotRecently ? 'button' : 'passive',
-      code: 'button_not_registered',
-      reason: joined,
-      friendly: clickedSlotRecently
-        ? 'Google sign-in button was reset. Please try clicking again or use email.'
-        : undefined,
-    });
-    return;
-  }
-
-  const configError = matchConfigGsiError(withoutUrls);
-  if (configError) {
-    const isOneTapUnsupported =
-      oneTapCurrentlyActive &&
-      (configError.code === 'browser_unsupported' || configError.code === 'webview_unsupported');
-    if (isOneTapUnsupported) {
-      reportGsiError({
-        source: 'one_tap',
-        code: configError.code,
-        reason: joined,
-      });
-      return;
-    }
-
-    // Cache silently; only show in UI if the user explicitly clicks the official Continue with Google button.
-    cachedConfigError = configError;
-    reportGsiError({
-      source: 'passive',
-      code: configError.code,
-      reason: joined,
-    });
-  }
-}
-
-function subscribeGsiLogger(): () => void {
-  if (typeof console === 'undefined') {
-    return () => {};
-  }
-  consoleListenerCount += 1;
-  if (consoleListenerCount === 1) {
-    originalConsoleError = console.error.bind(console);
-
-    console.error = (...args: unknown[]) => {
-      originalConsoleError?.(...args);
-      const joined = args.map((arg) => (typeof arg === 'string' ? arg : '')).join(' ');
-      handleGsiConsoleError(joined);
-    };
-  }
-
-  return () => {
-    consoleListenerCount = Math.max(0, consoleListenerCount - 1);
-    if (consoleListenerCount === 0 && originalConsoleError) {
-      console.error = originalConsoleError;
-      originalConsoleError = null;
-    }
-  };
 }
 
 function loadGoogleIdentityServices(): Promise<GoogleAccountsId> {
@@ -448,25 +186,9 @@ function ensureGoogleInitialized(googleId: GoogleAccountsId, clientId: string) {
     use_fedcm_for_prompt: true,
     callback: (response) => {
       oneTapCurrentlyActive = false;
-      cancelPendingPopupError();
-      const selectBy = typeof response?.select_by === 'string' ? response.select_by : '';
-      const isButtonFlow =
-        selectBy.startsWith('btn') ||
-        (lastConfirmedButtonClickGeneration === errorResetGeneration &&
-          lastConfirmedButtonClickAt > 0 &&
-          Date.now() - lastConfirmedButtonClickAt <= 60_000);
-      lastConfirmedButtonClickAt = 0;
-
       const token = typeof response?.credential === 'string' ? response.credential.trim() : '';
       if (!token) {
-        reportGsiError({
-          source: isButtonFlow ? 'button' : 'one_tap',
-          code: 'empty_credential',
-          reason: 'Google Sign-In callback returned an empty credential',
-          friendly: isButtonFlow
-            ? 'Google did not return a sign-in credential. Please try again.'
-            : undefined,
-        });
+        console.error('[ANIBEATS Auth] Google Sign-In callback returned an empty credential.');
         return;
       }
       activeCredentialHandler?.(token);
@@ -479,7 +201,6 @@ interface GoogleSignInButtonProps {
   disabled?: boolean;
   enableOneTap?: boolean;
   onCredential: (idToken: string) => void;
-  onError?: (message: string, source: GoogleAuthErrorSource) => void;
   onInteractionStart?: () => void;
 }
 
@@ -487,7 +208,6 @@ export function GoogleSignInButton({
   disabled = false,
   enableOneTap = false,
   onCredential,
-  onError,
   onInteractionStart,
 }: GoogleSignInButtonProps) {
   const clientId = getGoogleClientId();
@@ -497,58 +217,22 @@ export function GoogleSignInButton({
   const oneTapAttemptedRef = useRef<boolean>(false);
   const disabledRef = useRef<boolean>(disabled);
   const onCredentialRef = useRef(onCredential);
-  const onErrorRef = useRef(onError);
   const onInteractionStartRef = useRef(onInteractionStart);
   const [hidden, setHidden] = useState<boolean>(() => !clientId);
   const [gsiReady, setGsiReady] = useState<boolean>(false);
 
   disabledRef.current = disabled;
   onCredentialRef.current = onCredential;
-  onErrorRef.current = onError;
   onInteractionStartRef.current = onInteractionStart;
 
   useEffect(() => {
     if (!clientId) return;
 
-    clearGoogleAuthErrorState();
-
     const credHandler = (token: string) => onCredentialRef.current(token);
-    const errHandler = (message: string, source: GoogleAuthErrorSource) => {
-      if (source !== 'button') return;
-      onErrorRef.current?.(message, source);
-    };
     activeCredentialHandler = credHandler;
-    activeErrorHandler = errHandler;
-
-    // Detect explicit focus entering the cross-origin Google button iframe (e.g. when origin is blocked and click_listener cannot fire).
-    const handleWindowBlur = () => {
-      if (disabledRef.current) return;
-      const slot = slotRef.current;
-      const active = document.activeElement;
-      if (slot && active instanceof HTMLIFrameElement && slot.contains(active)) {
-        recordSlotInteraction();
-        if (cachedConfigError) {
-          reportGsiError({
-            source: 'button',
-            code: cachedConfigError.code,
-            reason: 'Google button iframe interacted while cached config error is active',
-            friendly: cachedConfigError.friendly,
-          });
-        }
-      }
-    };
-
-    window.addEventListener('blur', handleWindowBlur);
-    const unsubscribeLogger = subscribeGsiLogger();
     return () => {
-      window.removeEventListener('blur', handleWindowBlur);
-      unsubscribeLogger();
-      clearGoogleAuthErrorState();
       if (activeCredentialHandler === credHandler) {
         activeCredentialHandler = null;
-      }
-      if (activeErrorHandler === errHandler) {
-        activeErrorHandler = null;
       }
     };
   }, [clientId]);
@@ -593,34 +277,19 @@ export function GoogleSignInButton({
           width: targetWidth,
           click_listener: () => {
             if (disabledRef.current) return;
-            recordConfirmedButtonClick();
             cancelGoogleOneTap();
             onInteractionStartRef.current?.();
-            if (cachedConfigError) {
-              reportGsiError({
-                source: 'button',
-                code: cachedConfigError.code,
-                reason: 'Official Google button clicked while cached config error is active',
-                friendly: cachedConfigError.friendly,
-              });
-            }
           },
         });
         if (host.childElementCount > 0) {
           lastRenderedWidthRef.current = targetWidth;
         } else {
-          reportGsiError({
-            source: 'passive',
-            code: 'render_empty',
-            reason: 'google.accounts.id.renderButton produced no DOM nodes',
-          });
+          console.error('[ANIBEATS Auth] google.accounts.id.renderButton produced no DOM nodes.');
           setHidden(true);
         }
       } catch (err) {
-        reportGsiError({
-          source: 'passive',
-          code: 'render_exception',
-          reason: err instanceof Error ? err.message : 'Unknown renderButton error',
+        console.error('[ANIBEATS Auth] Google button render failed:', {
+          reason: sanitizeGsiText(err instanceof Error ? err.message : 'Unknown renderButton error'),
         });
         setHidden(true);
       }
@@ -651,10 +320,8 @@ export function GoogleSignInButton({
         try {
           ensureGoogleInitialized(api, clientId);
         } catch (err) {
-          reportGsiError({
-            source: 'passive',
-            code: 'initialize_exception',
-            reason: err instanceof Error ? err.message : 'Unknown initialize error',
+          console.error('[ANIBEATS Auth] Google Sign-In initialization failed:', {
+            reason: sanitizeGsiText(err instanceof Error ? err.message : 'Unknown initialize error'),
           });
           setHidden(true);
           return;
@@ -664,9 +331,8 @@ export function GoogleSignInButton({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        const logger = originalConsoleError ?? console.error.bind(console);
-        logger('[ANIBEATS Auth] Google Identity Services unavailable:', {
-          reason: err instanceof Error ? err.message : 'Unknown error',
+        console.error('[ANIBEATS Auth] Google Identity Services unavailable:', {
+          reason: sanitizeGsiText(err instanceof Error ? err.message : 'Unknown error'),
         });
         setHidden(true);
       });
@@ -690,6 +356,7 @@ export function GoogleSignInButton({
   }, []);
 
   // Trigger Google One Tap at most once per modal open while logged out, reusing the same single initialize().
+  // All One Tap outcomes stay silent in the UI and log to the console only.
   useEffect(() => {
     if (!enableOneTap || disabled || hidden) {
       if (oneTapCurrentlyActive) {
@@ -702,8 +369,7 @@ export function GoogleSignInButton({
       !gsiReady ||
       oneTapSuppressedThisSession ||
       oneTapAttemptedRef.current ||
-      oneTapCurrentlyActive ||
-      cachedConfigError !== null
+      oneTapCurrentlyActive
     ) {
       return;
     }
@@ -714,8 +380,7 @@ export function GoogleSignInButton({
         generation !== oneTapCancelGeneration ||
         oneTapSuppressedThisSession ||
         oneTapAttemptedRef.current ||
-        oneTapCurrentlyActive ||
-        cachedConfigError !== null
+        oneTapCurrentlyActive
       ) {
         return;
       }
@@ -742,22 +407,17 @@ export function GoogleSignInButton({
               ) {
                 oneTapSuppressedThisSession = true;
               }
-              reportGsiError({
-                source: 'one_tap',
-                code: 'not_displayed',
-                reason,
-              });
+              console.debug('[ANIBEATS Auth] Google One Tap not displayed:', reason);
               return;
             }
 
             if (notification?.isSkippedMoment?.()) {
               oneTapCurrentlyActive = false;
               oneTapSuppressedThisSession = true;
-              reportGsiError({
-                source: 'one_tap',
-                code: 'skipped',
-                reason: notification.getSkippedReason?.() ?? 'unknown',
-              });
+              console.debug(
+                '[ANIBEATS Auth] Google One Tap skipped:',
+                notification.getSkippedReason?.() ?? 'unknown'
+              );
               return;
             }
 
@@ -767,11 +427,7 @@ export function GoogleSignInButton({
               if (reason !== 'credential_returned') {
                 oneTapSuppressedThisSession = true;
               }
-              reportGsiError({
-                source: 'one_tap',
-                code: 'dismissed',
-                reason,
-              });
+              console.debug('[ANIBEATS Auth] Google One Tap dismissed:', reason);
             }
           } catch {
             oneTapCurrentlyActive = false;
@@ -779,11 +435,10 @@ export function GoogleSignInButton({
         });
       } catch (err) {
         oneTapCurrentlyActive = false;
-        reportGsiError({
-          source: 'one_tap',
-          code: 'prompt_exception',
-          reason: err instanceof Error ? err.message : 'unknown',
-        });
+        console.debug(
+          '[ANIBEATS Auth] Google One Tap unavailable:',
+          err instanceof Error ? err.message : 'unknown'
+        );
       }
     }, ONE_TAP_PROMPT_DELAY_MS);
 
@@ -807,18 +462,8 @@ export function GoogleSignInButton({
           ref={slotRef}
           onPointerDownCapture={() => {
             if (disabled) return;
-            cancelPendingPopupError();
-            recordSlotInteraction();
             cancelGoogleOneTap();
             onInteractionStartRef.current?.();
-            if (cachedConfigError) {
-              reportGsiError({
-                source: 'button',
-                code: cachedConfigError.code,
-                reason: 'Google button slot clicked while cached config error is active',
-                friendly: cachedConfigError.friendly,
-              });
-            }
           }}
           className="anibeats-gsi-button-slot relative w-full max-w-[400px] h-[40px] rounded-[4px] overflow-hidden bg-[#202124] ring-1 ring-white/15 flex items-center justify-center"
         >

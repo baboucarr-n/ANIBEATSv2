@@ -11,12 +11,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Check, Eye, EyeOff, X } from 'lucide-react';
 import { useAnibeatsAuth } from '../../context/AnibeatsAuthContext';
 import { BACKEND_API_URL } from '../../services/anibeatsBackendApi';
-import {
-  cancelGoogleOneTap,
-  clearGoogleAuthErrorState,
-  GoogleSignInButton,
-  type GoogleAuthErrorSource,
-} from './GoogleSignInButton';
+import { cancelGoogleOneTap, GoogleSignInButton } from './GoogleSignInButton';
 import { AfricanGradedRule, OrbitalIdentityMark } from './OrbitalIdentityMark';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
@@ -297,7 +292,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
   const handleClose = useCallback(() => {
     setFormError(null);
     setFieldErrors({});
-    clearGoogleAuthErrorState();
     cancelGoogleOneTap();
     closeAuthModal();
   }, [closeAuthModal]);
@@ -306,7 +300,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     (nextMode: ActiveAuthMode) => {
       setFormError(null);
       setFieldErrors({});
-      clearGoogleAuthErrorState();
       if (nextMode === 'login') {
         openLogin(authModalNotice ?? undefined);
       } else {
@@ -321,14 +314,12 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     setConfirmPassword('');
     setFormError(null);
     setFieldErrors({});
-    clearGoogleAuthErrorState();
     if (authModalPrefillEmail) {
       setEmail(authModalPrefillEmail);
     }
     return () => {
       setFormError(null);
       setFieldErrors({});
-      clearGoogleAuthErrorState();
     };
   }, [mode, isOpen, authModalPrefillEmail]);
 
@@ -427,16 +418,8 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     [loginWithGoogle]
   );
 
-  const handleGoogleError = useCallback(
-    (message: string, source: GoogleAuthErrorSource) => {
-      if (source !== 'button' || !isOpen) return;
-      setFormError(message);
-    },
-    [isOpen]
-  );
-
   const handleGoogleInteractionStart = useCallback(() => {
-    setFormError((prev) => (prev && /google/i.test(prev) ? null : prev));
+    setFormError(null);
   }, []);
 
   const clearFieldError = (field: string) => {
@@ -792,7 +775,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
                 isOpen && !isAuthenticated && !isRestoring && isConfigured && !submitting
               )}
               onCredential={handleGoogleCredential}
-              onError={handleGoogleError}
               onInteractionStart={handleGoogleInteractionStart}
             />
 
@@ -959,9 +941,8 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
 export function AnibeatsAuthModal() {
   const { authModalMode, isAuthenticated } = useAnibeatsAuth();
 
-  // Clear stale Google error state on open/close/tab switch, and cancel One Tap when closed or logged in.
+  // Immediately cancel Google One Tap whenever the modal closes or the user logs in.
   useEffect(() => {
-    clearGoogleAuthErrorState();
     if (!authModalMode || isAuthenticated) {
       cancelGoogleOneTap();
     }
