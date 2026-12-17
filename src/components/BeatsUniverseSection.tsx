@@ -2747,6 +2747,12 @@ export function BeatsUniverseSection() {
 
   // Liked song IDs are derived from AnibeatsLibraryContext below once now-playing metadata is resolved.
 
+  const canToggleGlobalPlaybackRef = useRef(false);
+  const authModalOpenRef = useRef(auth.authModalMode !== null);
+  authModalOpenRef.current = auth.authModalMode !== null;
+  const studyModeOpenRef = useRef(studyModeOpen);
+  studyModeOpenRef.current = studyModeOpen;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -2760,6 +2766,45 @@ export function BeatsUniverseSection() {
         setSonicOrbModalOpen(false);
         setMobileLiveOpen(false);
         searchInputRef.current?.blur();
+      } else if (e.key === 'MediaPlayPause') {
+        if (studyModeOpenRef.current || !canToggleGlobalPlaybackRef.current) return;
+        e.preventDefault();
+        sonicPlayerRef.current?.togglePlay();
+      } else if (e.key === 'MediaTrackNext') {
+        if (studyModeOpenRef.current || !canToggleGlobalPlaybackRef.current) return;
+        e.preventDefault();
+        sonicPlayerRef.current?.nextTrack();
+      } else if (e.key === 'MediaTrackPrevious') {
+        if (studyModeOpenRef.current || !canToggleGlobalPlaybackRef.current) return;
+        e.preventDefault();
+        sonicPlayerRef.current?.prevTrack();
+      } else if (e.code === 'Space' || e.key === ' ') {
+        if (
+          authModalOpenRef.current ||
+          studyModeOpenRef.current ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.altKey ||
+          e.repeat ||
+          !canToggleGlobalPlaybackRef.current
+        ) {
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.tagName === 'BUTTON' ||
+            target.tagName === 'A' ||
+            target.isContentEditable ||
+            Boolean(target.closest('[contenteditable="true"], [role="textbox"], [role="button"]')))
+        ) {
+          return;
+        }
+        e.preventDefault();
+        sonicPlayerRef.current?.togglePlay();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -2877,6 +2922,17 @@ export function BeatsUniverseSection() {
   const failedYoutubeSet = useMemo(
     () => new Set(playerSnapshot.failedYoutubeIds),
     [playerSnapshot.failedYoutubeIds]
+  );
+
+  canToggleGlobalPlaybackRef.current = Boolean(
+    activeTrackId ||
+      playerSnapshot.liveSongId ||
+      playerSnapshot.youtubeTrackId ||
+      playerSnapshot.jamendoTrackId ||
+      playerSnapshot.radarUploadId ||
+      playerSnapshot.isLocalAudioMode ||
+      playerSnapshot.isPodcast ||
+      playerSnapshot.isAudiobook
   );
 
   const activeRoomMeta =

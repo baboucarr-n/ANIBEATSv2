@@ -41,6 +41,7 @@ import {
 } from '../utils/beatieStudyBuddy';
 import { RainyWindowScene } from './RainyWindowScene';
 import type { SonicTrackItem } from '../types/sonicOrb';
+import { useAnibeatsAuth, type PendingPlaybackInfo } from '../context/AnibeatsAuthContext';
 import {
   INITIAL_STUDY_BEATS_CATALOG,
   type StudyCatalogItem,
@@ -439,6 +440,8 @@ export function BeatsStudyMode({
   currentAnibeatsTrack = null,
   onExit,
 }: BeatsStudyModeProps) {
+  const { isAuthenticated, isAuthenticatedNow, authModalMode, requestAuthenticatedPlayback } =
+    useAnibeatsAuth();
   const selfName = username.trim().slice(0, 32) || 'Baboucarr';
   const [roomTab, setRoomTab] = useState<StudyRoomTab>('together');
 
@@ -455,7 +458,7 @@ export function BeatsStudyMode({
   const [ytApiFallback, setYtApiFallback] = useState(false);
   const [ytReady, setYtReady] = useState(false);
   const [ytPlaying, setYtPlaying] = useState(false);
-  const [ytBuffering, setYtBuffering] = useState(true);
+  const [ytBuffering, setYtBuffering] = useState(isAuthenticated);
   const [ytTrackUnavailable, setYtTrackUnavailable] = useState(false);
   const [ytTrackTitle, setYtTrackTitle] = useState<string>('');
   const [ytVideoId, setYtVideoId] = useState<string>('');
@@ -481,6 +484,19 @@ export function BeatsStudyMode({
   volumeRef.current = volume;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const latestStudyGateRef = useRef<{
+    getCurrentTrackInfo: () => PendingPlaybackInfo;
+    loadPlaylistInPlayer: (playlist: YouTubeStudyPlaylist) => void;
+    playSongInYouTubePlayer: (song: {
+      title: string;
+      subtitle?: string;
+      videoId?: string;
+      playlistId?: string;
+    }) => void;
+    handlePlayCatalogItem: (item: StudyCatalogItem) => void;
+    handleTogglePlay: () => void;
+    handleNextVideo: () => void;
+  } | null>(null);
 
   // Study Together Room state (demo classmates + live PUSH / VIBE / YEET + Yeeted Pile + Activity feed + Chat)
   const [demoStudents] = useState<DemoStudent[]>(INITIAL_DEMO_STUDENTS);
@@ -743,7 +759,7 @@ export function BeatsStudyMode({
   // Initialize official YouTube IFrame Player API instance once (stays alive across tabs)
   useEffect(() => {
     let cancelled = false;
-    setYtBuffering(true);
+    setYtBuffering(isAuthenticatedNow());
 
     loadYouTubeIframeApi()
       .then((YT) => {
@@ -755,7 +771,7 @@ export function BeatsStudyMode({
           playerVars: {
             listType: 'playlist',
             list: initialPlaylistIdRef.current,
-            autoplay: 1,
+            autoplay: isAuthenticatedNow() ? 1 : 0,
             loop: 1,
             rel: 0,
             modestbranding: 1,
@@ -775,7 +791,9 @@ export function BeatsStudyMode({
                 } else {
                   ev.target.unMute();
                 }
-                ev.target.playVideo();
+                if (isAuthenticatedNow()) {
+                  ev.target.playVideo();
+                }
               } catch {
                 // ignore browser autoplay restriction
               }
@@ -787,6 +805,24 @@ export function BeatsStudyMode({
               if (info?.video_id) setYtVideoId(info.video_id);
 
               if (ev.data === 1) {
+                if (!isAuthenticatedNow()) {
+                  try {
+                    ev.target.pauseVideo();
+                  } catch {
+                    // ignore
+                  }
+                  setYtPlaying(false);
+                  setYtBuffering(false);
+                  const fallbackInfo = latestStudyGateRef.current?.getCurrentTrackInfo() ?? {};
+                  requestAuthenticatedPlayback(
+                    {
+                      title: info?.title || fallbackInfo.title,
+                      artist: fallbackInfo.artist,
+                    },
+                    () => latestStudyGateRef.current?.handleTogglePlay()
+                  );
+                  return;
+                }
                 setYtPlaying(true);
                 setYtBuffering(false);
                 setYtTrackUnavailable(false);
@@ -826,7 +862,7 @@ export function BeatsStudyMode({
         ytPlayerRef.current = null;
       }
     };
-  }, []);
+  }, [isAuthenticatedNow, requestAuthenticatedPlayback]);
 
   // Gentle periodic demo classmate reactions so Study Together stays alive
   useEffect(() => {
@@ -910,8 +946,32 @@ export function BeatsStudyMode({
     setAudioPlaying(false);
   }, []);
 
+  const getCurrentStudyTrackInfo = useCallback((): PendingPlaybackInfo => {
+    if (activeExternalMedia?.item) {
+      return {
+        title: activeExternalMedia.item.title,
+        artist: activeExternalMedia.item.artist,
+      };
+    }
+    if (activeCustomVideo?.title) {
+      return { title: activeCustomVideo.title, artist: activePlaylist.title };
+    }
+    if (ytTrackTitle.trim()) {
+      return { title: ytTrackTitle.trim(), artist: activePlaylist.title };
+    }
+    return { title: activePlaylist.title, artist: activePlaylist.subtitle };
+  }, [activeCustomVideo?.title, activeExternalMedia?.item, activePlaylist.subtitle, activePlaylist.title, ytTrackTitle]);
+
   const loadPlaylistInPlayer = useCallback(
     (playlist: YouTubeStudyPlaylist) => {
+      if (
+        !requestAuthenticatedPlayback(
+          { title: playlist.title, artist: playlist.subtitle },
+          () => latestStudyGateRef.current?.loadPlaylistInPlayer(playlist)
+        )
+      ) {
+        return;
+      }
       pauseStudyAudio();
       setActiveExternalMedia(null);
       setActiveCatalogItemId(null);
@@ -938,11 +998,19 @@ export function BeatsStudyMode({
         }
       }
     },
-    [pauseStudyAudio, ytReady]
+    [pauseStudyAudio, requestAuthenticatedPlayback, ytReady]
   );
 
   const playSongInYouTubePlayer = useCallback(
     (song: { title: string; subtitle?: string; videoId?: string; playlistId?: string }) => {
+      if (
+        !requestAuthenticatedPlayback(
+          { title: song.title, artist: song.subtitle },
+          () => latestStudyGateRef.current?.playSongInYouTubePlayer(song)
+        )
+      ) {
+        return;
+      }
       pauseStudyAudio();
       setActiveExternalMedia(null);
       setActiveCustomVideo(
@@ -978,11 +1046,19 @@ export function BeatsStudyMode({
         setYtBuffering(false);
       }
     },
-    [pauseStudyAudio, ytReady]
+    [pauseStudyAudio, requestAuthenticatedPlayback, ytReady]
   );
 
   const handlePlayCatalogItem = useCallback(
     (item: StudyCatalogItem) => {
+      if (
+        !requestAuthenticatedPlayback(
+          { title: item.title, artist: item.artist },
+          () => latestStudyGateRef.current?.handlePlayCatalogItem(item)
+        )
+      ) {
+        return;
+      }
       setActiveCatalogItemId(item.id);
 
       if (
@@ -1027,7 +1103,7 @@ export function BeatsStudyMode({
         playlistId: item.playlistId,
       });
     },
-    [pauseStudyAudio, playSongInYouTubePlayer]
+    [pauseStudyAudio, playSongInYouTubePlayer, requestAuthenticatedPlayback]
   );
 
   const handleVibeCatalogItem = useCallback((itemId: string) => {
@@ -1075,6 +1151,17 @@ export function BeatsStudyMode({
   );
 
   const handleTogglePlay = useCallback(() => {
+    const isCurrentlyPlaying =
+      (activeExternalMedia?.kind === 'audio' && audioPlaying) || ytPlaying;
+    if (!isCurrentlyPlaying) {
+      if (
+        !requestAuthenticatedPlayback(getCurrentStudyTrackInfo(), () =>
+          latestStudyGateRef.current?.handleTogglePlay()
+        )
+      ) {
+        return;
+      }
+    }
     if (activeExternalMedia?.kind === 'audio') {
       const audio = studyAudioRef.current;
       if (!audio) return;
@@ -1100,9 +1187,23 @@ export function BeatsStudyMode({
     } catch {
       setYtBuffering(false);
     }
-  }, [activeExternalMedia?.kind, audioPlaying, ytPlaying, ytReady]);
+  }, [
+    activeExternalMedia?.kind,
+    audioPlaying,
+    getCurrentStudyTrackInfo,
+    requestAuthenticatedPlayback,
+    ytPlaying,
+    ytReady,
+  ]);
 
   const handleNextVideo = useCallback(() => {
+    if (
+      !requestAuthenticatedPlayback(getCurrentStudyTrackInfo(), () =>
+        latestStudyGateRef.current?.handleNextVideo()
+      )
+    ) {
+      return;
+    }
     pauseStudyAudio();
     setActiveExternalMedia(null);
     setActiveCatalogItemId(null);
@@ -1116,7 +1217,68 @@ export function BeatsStudyMode({
     } catch {
       setYtBuffering(false);
     }
-  }, [pauseStudyAudio, ytReady]);
+  }, [getCurrentStudyTrackInfo, pauseStudyAudio, requestAuthenticatedPlayback, ytReady]);
+
+  latestStudyGateRef.current = {
+    getCurrentTrackInfo: getCurrentStudyTrackInfo,
+    loadPlaylistInPlayer,
+    playSongInYouTubePlayer,
+    handlePlayCatalogItem,
+    handleTogglePlay,
+    handleNextVideo,
+  };
+
+  // Pause Study Mode music on logout.
+  const wasStudyAuthedRef = useRef<boolean>(isAuthenticated);
+  useEffect(() => {
+    const wasAuthed = wasStudyAuthedRef.current;
+    wasStudyAuthedRef.current = isAuthenticated;
+    if (!wasAuthed || isAuthenticated) return;
+    pauseStudyAudio();
+    try {
+      ytPlayerRef.current?.pauseVideo();
+    } catch {
+      // ignore
+    }
+    setYtPlaying(false);
+    setYtBuffering(false);
+    setActiveExternalMedia((prev) => (prev?.kind === 'spotify' ? null : prev));
+  }, [isAuthenticated, pauseStudyAudio]);
+
+  // Gate Spacebar & media keys while Study Mode is open.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'MediaPlayPause') {
+        e.preventDefault();
+        latestStudyGateRef.current?.handleTogglePlay();
+        return;
+      }
+      if (e.key === 'MediaTrackNext') {
+        e.preventDefault();
+        latestStudyGateRef.current?.handleNextVideo();
+        return;
+      }
+      if (e.code !== 'Space' && e.key !== ' ') return;
+      if (authModalMode !== null || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'BUTTON' ||
+          target.tagName === 'A' ||
+          target.isContentEditable ||
+          Boolean(target.closest('[contenteditable="true"], [role="textbox"], [role="button"]')))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      latestStudyGateRef.current?.handleTogglePlay();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authModalMode]);
 
   const handleVolumeChange = useCallback(
     (nextVol: number) => {
@@ -2256,10 +2418,10 @@ export function BeatsStudyMode({
                           activeCustomVideo?.videoId
                             ? `https://www.youtube.com/embed/${encodeURIComponent(
                                 activeCustomVideo.videoId
-                              )}?autoplay=1&rel=0&playsinline=1`
+                              )}?autoplay=${isAuthenticated ? 1 : 0}&rel=0&playsinline=1`
                             : `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(
                                 activePlaylist.playlistId
-                              )}&autoplay=1&loop=1&rel=0&playsinline=1`
+                              )}&autoplay=${isAuthenticated ? 1 : 0}&loop=1&rel=0&playsinline=1`
                         }
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         allowFullScreen

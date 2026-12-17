@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -30,6 +31,16 @@ export interface AuthActionResult {
   fieldErrors?: Record<string, string>;
 }
 
+export interface PendingPlaybackInfo {
+  title?: string;
+  artist?: string;
+}
+
+interface PendingPlaybackEntry {
+  info: PendingPlaybackInfo;
+  resume: () => void;
+}
+
 interface AnibeatsAuthContextValue {
   user: BackendUser | null;
   isAuthenticated: boolean;
@@ -40,6 +51,10 @@ interface AnibeatsAuthContextValue {
   authModalMode: AuthModalMode;
   authModalNotice: string | null;
   authModalPrefillEmail: string;
+  pendingPlaybackTrack: PendingPlaybackInfo | null;
+  isAuthenticatedNow: () => boolean;
+  requestAuthenticatedPlayback: (info: PendingPlaybackInfo, resume: () => void) => boolean;
+  clearPendingPlayback: () => void;
   openLogin: (notice?: string, prefillEmail?: string) => void;
   openSignup: (notice?: string) => void;
   closeAuthModal: () => void;
@@ -65,8 +80,52 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(null);
   const [authModalNotice, setAuthModalNotice] = useState<string | null>(null);
   const [authModalPrefillEmail, setAuthModalPrefillEmail] = useState('');
+  const [pendingPlaybackTrack, setPendingPlaybackTrack] = useState<PendingPlaybackInfo | null>(null);
+  const pendingPlaybackRef = useRef<PendingPlaybackEntry | null>(null);
+  const isAuthenticatedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isAuthenticatedRef.current = Boolean(user);
+  }, [user]);
 
   useEffect(() => subscribeServerWake(setServerWake), []);
+
+  const isAuthenticatedNow = useCallback(() => isAuthenticatedRef.current, []);
+
+  const clearPendingPlayback = useCallback(() => {
+    pendingPlaybackRef.current = null;
+    setPendingPlaybackTrack(null);
+  }, []);
+
+  const flushPendingPlayback = useCallback(() => {
+    const pending = pendingPlaybackRef.current;
+    if (!pending) return;
+    pendingPlaybackRef.current = null;
+    setPendingPlaybackTrack(null);
+    try {
+      pending.resume();
+    } catch {
+      // ignore if the playback target unmounted before login finished
+    }
+  }, []);
+
+  const requestAuthenticatedPlayback = useCallback(
+    (info: PendingPlaybackInfo, resume: () => void): boolean => {
+      if (isAuthenticatedRef.current) {
+        return true;
+      }
+      const cleaned: PendingPlaybackInfo = {
+        title: info.title?.trim() || undefined,
+        artist: info.artist?.trim() || undefined,
+      };
+      pendingPlaybackRef.current = { info: cleaned, resume };
+      setPendingPlaybackTrack(cleaned);
+      setAuthModalNotice(null);
+      setAuthModalMode((prev) => prev ?? 'login');
+      return false;
+    },
+    []
+  );
 
   const openLogin = useCallback((notice?: string, prefillEmail?: string) => {
     setAuthModalNotice(notice ?? null);
@@ -82,17 +141,21 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const closeAuthModal = useCallback(() => {
+    clearPendingPlayback();
     setAuthModalMode(null);
     setAuthModalNotice(null);
-  }, []);
+  }, [clearPendingPlayback]);
 
   useEffect(() => {
     setAuthLifecycleListeners({
       onTokenRefreshed: (auth) => {
+        isAuthenticatedRef.current = true;
         setBackendUnavailable(false);
         setUser(auth.user);
       },
       onSessionExpired: () => {
+        isAuthenticatedRef.current = false;
+        clearPendingPlayback();
         setUser(null);
         setAuthModalNotice('Your session expired. Please log in again.');
         setAuthModalMode('login');
@@ -101,7 +164,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
     return () => {
       setAuthLifecycleListeners({ onTokenRefreshed: null, onSessionExpired: null });
     };
-  }, []);
+  }, [clearPendingPlayback]);
 
   // Restore session via GET /api/auth/me on mount when a stored token exists.
   // Never wipes stored tokens or pops a modal on transient outages so guest mode stays seamless.
@@ -136,17 +199,26 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
         }
         const me = await anibeatsBackendApi.getMe({ silentOnExpired: true });
         if (!cancelled) {
+          isAuthenticatedRef.current = true;
           setBackendUnavailable(false);
           setUser(me);
+          if (pendingPlaybackRef.current) {
+            setAuthModalMode(null);
+            setAuthModalNotice(null);
+            setAuthModalPrefillEmail('');
+            flushPendingPlayback();
+          }
         }
       } catch (err) {
         if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) {
           clearMemoryTokens();
           if (!cancelled) {
+            isAuthenticatedRef.current = false;
             setUser(null);
           }
         } else if (!cancelled) {
           // Backend is down or still waking up; keep playback usable in guest mode.
+          isAuthenticatedRef.current = false;
           setBackendUnavailable(true);
           setUser(null);
         }
@@ -160,16 +232,18 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [flushPendingPlayback]);
 
   const login = useCallback(async (payload: LoginPayload): Promise<AuthActionResult> => {
     try {
       const auth = await anibeatsBackendApi.login(payload);
+      isAuthenticatedRef.current = true;
       setBackendUnavailable(false);
       setUser(auth.user);
       setAuthModalMode(null);
       setAuthModalNotice(null);
       setAuthModalPrefillEmail('');
+      flushPendingPlayback();
       return { ok: true };
     } catch (err) {
       if (err instanceof BackendApiError) {
@@ -190,16 +264,18 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       }
       return { ok: false, error: GENERIC_LOGIN_ERROR };
     }
-  }, []);
+  }, [flushPendingPlayback]);
 
   const loginWithGoogle = useCallback(async (idToken: string): Promise<AuthActionResult> => {
     try {
       const auth = await anibeatsBackendApi.loginWithGoogle(idToken);
+      isAuthenticatedRef.current = true;
       setBackendUnavailable(false);
       setUser(auth.user);
       setAuthModalMode(null);
       setAuthModalNotice(null);
       setAuthModalPrefillEmail('');
+      flushPendingPlayback();
       return { ok: true };
     } catch (err) {
       if (err instanceof BackendApiError) {
@@ -237,7 +313,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
         error: 'Google sign-in failed. Please try again or use email.',
       };
     }
-  }, []);
+  }, [flushPendingPlayback]);
 
   const signup = useCallback(async (payload: SignupPayload): Promise<AuthActionResult> => {
     try {
@@ -265,11 +341,13 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
         email: payload.email,
         password: payload.password,
       });
+      isAuthenticatedRef.current = true;
       setBackendUnavailable(false);
       setUser(auth.user);
       setAuthModalMode(null);
       setAuthModalNotice(null);
       setAuthModalPrefillEmail('');
+      flushPendingPlayback();
       return { ok: true };
     } catch {
       setAuthModalPrefillEmail(payload.email.trim());
@@ -277,7 +355,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       setAuthModalMode('login');
       return { ok: false, error: 'Account created, but automatic login failed. Please log in.' };
     }
-  }, []);
+  }, [flushPendingPlayback]);
 
   const updateAvatar = useCallback(async (avatarUrl: string): Promise<AuthActionResult> => {
     try {
@@ -322,9 +400,11 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    isAuthenticatedRef.current = false;
+    clearPendingPlayback();
     setUser(null);
     await anibeatsBackendApi.logout();
-  }, []);
+  }, [clearPendingPlayback]);
 
   const value = useMemo<AnibeatsAuthContextValue>(
     () => ({
@@ -337,6 +417,10 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       authModalMode,
       authModalNotice,
       authModalPrefillEmail,
+      pendingPlaybackTrack,
+      isAuthenticatedNow,
+      requestAuthenticatedPlayback,
+      clearPendingPlayback,
       openLogin,
       openSignup,
       closeAuthModal,
@@ -355,6 +439,10 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       authModalMode,
       authModalNotice,
       authModalPrefillEmail,
+      pendingPlaybackTrack,
+      isAuthenticatedNow,
+      requestAuthenticatedPlayback,
+      clearPendingPlayback,
       openLogin,
       openSignup,
       closeAuthModal,

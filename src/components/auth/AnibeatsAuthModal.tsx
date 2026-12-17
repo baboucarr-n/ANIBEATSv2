@@ -255,6 +255,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     isRestoring,
     authModalNotice,
     authModalPrefillEmail,
+    pendingPlaybackTrack,
     isConfigured,
     backendUnavailable,
     serverWake,
@@ -710,6 +711,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
 
             {/* Inline status & validation notices */}
             {(!isConfigured ||
+              pendingPlaybackTrack ||
               authModalNotice ||
               (submitting && serverWake.active) ||
               (googleSubmitting && !serverWake.active) ||
@@ -719,6 +721,24 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
                   <div className="rounded-[6px] border border-amber-500/35 bg-amber-500/[0.08] px-3 py-1.5 text-[11px] text-amber-300">
                     Backend API is not connected yet. Set{' '}
                     <span className="font-data font-semibold">VITE_API_URL</span> to enable login.
+                  </div>
+                )}
+
+                {pendingPlaybackTrack && (
+                  <div
+                    role="status"
+                    className="rounded-[6px] border border-[#2E9E5B]/35 bg-[#2E9E5B]/[0.08] px-3 py-1.5 text-[11px] text-[#E6ECE8]"
+                  >
+                    <p className="font-semibold text-[#F4F2EE] leading-snug">
+                      Login to play this track
+                    </p>
+                    {(pendingPlaybackTrack.title || pendingPlaybackTrack.artist) && (
+                      <p className="text-[10.5px] text-zinc-300 truncate leading-snug mt-0.5">
+                        {pendingPlaybackTrack.title}
+                        {pendingPlaybackTrack.title && pendingPlaybackTrack.artist ? ' — ' : ''}
+                        {pendingPlaybackTrack.artist}
+                      </p>
+                    )}
                   </div>
                 )}
 
