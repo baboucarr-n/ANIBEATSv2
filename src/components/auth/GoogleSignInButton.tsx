@@ -19,6 +19,7 @@ interface GoogleIdInitializeConfig {
   itp_support?: boolean;
   color_scheme?: 'light' | 'dark';
   cancel_on_tap_outside?: boolean;
+  use_fedcm_for_prompt?: boolean;
 }
 
 interface GoogleRenderButtonOptions {
@@ -31,9 +32,22 @@ interface GoogleRenderButtonOptions {
   width?: number;
 }
 
+interface GooglePromptMomentNotification {
+  isDisplayMoment?: () => boolean;
+  isDisplayed?: () => boolean;
+  isNotDisplayed?: () => boolean;
+  getNotDisplayedReason?: () => string;
+  isSkippedMoment?: () => boolean;
+  getSkippedReason?: () => string;
+  isDismissedMoment?: () => boolean;
+  getDismissedReason?: () => string;
+}
+
 interface GoogleAccountsId {
   initialize: (config: GoogleIdInitializeConfig) => void;
   renderButton: (parent: HTMLElement, options: GoogleRenderButtonOptions) => void;
+  prompt?: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
+  cancel?: () => void;
 }
 
 interface WindowWithGoogle extends Window {
@@ -66,10 +80,15 @@ interface MappedGsiError {
   code: string;
   friendly: string;
   persistent: boolean;
+  silentUntilInteraction?: boolean;
 }
 
 function mapGsiLoggerMessage(message: string): MappedGsiError | null {
   if (!message.includes('[GSI_LOGGER]')) {
+    return null;
+  }
+  // Never surface passive One Tap / FedCM prompt logs as UI errors; the official button remains the fallback.
+  if (/fedcm|one[\s_-]?tap|credential_picker|prompt/i.test(message)) {
     return null;
   }
   const origin = typeof window !== 'undefined' ? window.location.origin : 'this site';
@@ -101,6 +120,7 @@ function mapGsiLoggerMessage(message: string): MappedGsiError | null {
       friendly:
         'Google sign-in is not supported in this in-app browser. Open this site in your main browser or use email.',
       persistent: true,
+      silentUntilInteraction: true,
     };
   }
   if (/only allowed with https/i.test(message)) {
@@ -116,6 +136,7 @@ function mapGsiLoggerMessage(message: string): MappedGsiError | null {
       friendly:
         'Google sign-in is not supported in this browser. Please try another browser or use email.',
       persistent: true,
+      silentUntilInteraction: true,
     };
   }
   if (/button entry was not found/i.test(message)) {
@@ -135,18 +156,48 @@ let initializedClientId: string | null = null;
 let activeCredentialHandler: ((idToken: string) => void) | null = null;
 let activeErrorHandler: ((message: string, persistent: boolean) => void) | null = null;
 let lastPersistentError: string | null = null;
+let lastPassiveButtonError: string | null = null;
+
+// One Tap lifecycle guards: respect dismissal cooldown and prevent duplicate prompts across tab switches.
+let oneTapSuppressedThisSession = false;
+let oneTapCurrentlyActive = false;
+let oneTapCancelGeneration = 0;
+
+const ONE_TAP_PROMPT_DELAY_MS = 100;
+
+export function cancelGoogleOneTap(): void {
+  oneTapCancelGeneration += 1;
+  oneTapCurrentlyActive = false;
+  const api = getGoogleAccountsId();
+  if (!api || typeof api.cancel !== 'function') return;
+  try {
+    api.cancel();
+  } catch {
+    // Ignore cancellation errors when no prompt is currently open.
+  }
+}
 
 let consoleListenerCount = 0;
 let originalConsoleError: typeof console.error | null = null;
 let originalConsoleWarn: typeof console.warn | null = null;
 
-function reportGsiError(code: string, reason: string, friendly: string, persistent: boolean) {
+function reportGsiError(
+  code: string,
+  reason: string,
+  friendly: string,
+  persistent: boolean,
+  silentUntilInteraction = false
+) {
   const logger = originalConsoleError ?? console.error.bind(console);
   logger('[ANIBEATS Auth] Google Sign-In error:', {
     code,
     reason: sanitizeGsiText(reason),
     origin: typeof window !== 'undefined' ? window.location.origin : '',
   });
+  if (silentUntilInteraction) {
+    lastPassiveButtonError = friendly;
+    return;
+  }
   if (persistent) {
     lastPersistentError = friendly;
   }
@@ -168,7 +219,13 @@ function subscribeGsiLogger(): () => void {
       const joined = args.map((arg) => (typeof arg === 'string' ? arg : '')).join(' ');
       const mapped = mapGsiLoggerMessage(joined);
       if (mapped) {
-        reportGsiError(mapped.code, joined, mapped.friendly, mapped.persistent);
+        reportGsiError(
+          mapped.code,
+          joined,
+          mapped.friendly,
+          mapped.persistent,
+          Boolean(mapped.silentUntilInteraction)
+        );
       }
     };
 
@@ -279,7 +336,9 @@ function ensureGoogleInitialized(googleId: GoogleAccountsId, clientId: string) {
     itp_support: true,
     color_scheme: 'dark',
     cancel_on_tap_outside: true,
+    use_fedcm_for_prompt: true,
     callback: (response) => {
+      oneTapCurrentlyActive = false;
       const token = typeof response?.credential === 'string' ? response.credential.trim() : '';
       if (!token) {
         reportGsiError(
@@ -298,6 +357,7 @@ function ensureGoogleInitialized(googleId: GoogleAccountsId, clientId: string) {
 
 interface GoogleSignInButtonProps {
   disabled?: boolean;
+  enableOneTap?: boolean;
   onCredential: (idToken: string) => void;
   onError?: (message: string) => void;
   onInteractionStart?: () => void;
@@ -305,6 +365,7 @@ interface GoogleSignInButtonProps {
 
 export function GoogleSignInButton({
   disabled = false,
+  enableOneTap = false,
   onCredential,
   onError,
   onInteractionStart,
@@ -313,10 +374,12 @@ export function GoogleSignInButton({
   const slotRef = useRef<HTMLDivElement | null>(null);
   const buttonHostRef = useRef<HTMLDivElement | null>(null);
   const lastRenderedWidthRef = useRef<number>(0);
+  const oneTapAttemptedRef = useRef<boolean>(false);
   const onCredentialRef = useRef(onCredential);
   const onErrorRef = useRef(onError);
   const onInteractionStartRef = useRef(onInteractionStart);
   const [hidden, setHidden] = useState<boolean>(() => !clientId);
+  const [gsiReady, setGsiReady] = useState<boolean>(false);
 
   onCredentialRef.current = onCredential;
   onErrorRef.current = onError;
@@ -363,7 +426,7 @@ export function GoogleSignInButton({
       const host = buttonHostRef.current;
       if (!slot || !host) return;
 
-      const measured = Math.floor(slot.getBoundingClientRect().width || slot.clientWidth);
+      const measured = Math.floor(slot.clientWidth || slot.getBoundingClientRect().width);
       if (measured <= 0) return;
 
       const targetWidth = Math.min(
@@ -442,6 +505,7 @@ export function GoogleSignInButton({
           return;
         }
         renderOfficialButton(true);
+        setGsiReady(true);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -454,6 +518,7 @@ export function GoogleSignInButton({
 
     return () => {
       cancelled = true;
+      setGsiReady(false);
       observer?.disconnect();
       if (resizeTimer !== null) {
         window.clearTimeout(resizeTimer);
@@ -462,12 +527,112 @@ export function GoogleSignInButton({
     };
   }, [clientId]);
 
+  // Cancel One Tap on unmount (modal close).
+  useEffect(() => {
+    return () => {
+      cancelGoogleOneTap();
+    };
+  }, []);
+
+  // Trigger Google One Tap at most once per modal open while logged out, reusing the same single initialize().
+  useEffect(() => {
+    if (!enableOneTap || disabled || hidden) {
+      if (oneTapCurrentlyActive) {
+        cancelGoogleOneTap();
+      }
+      return;
+    }
+    if (
+      !clientId ||
+      !gsiReady ||
+      oneTapSuppressedThisSession ||
+      oneTapAttemptedRef.current ||
+      oneTapCurrentlyActive ||
+      lastPersistentError
+    ) {
+      return;
+    }
+
+    const generation = oneTapCancelGeneration;
+    const timer = window.setTimeout(() => {
+      if (
+        generation !== oneTapCancelGeneration ||
+        oneTapSuppressedThisSession ||
+        oneTapAttemptedRef.current ||
+        oneTapCurrentlyActive ||
+        lastPersistentError
+      ) {
+        return;
+      }
+
+      const api = getGoogleAccountsId();
+      if (!api || typeof api.prompt !== 'function') {
+        return;
+      }
+
+      oneTapAttemptedRef.current = true;
+      oneTapCurrentlyActive = true;
+
+      try {
+        api.prompt((notification) => {
+          try {
+            if (notification?.isNotDisplayed?.()) {
+              oneTapCurrentlyActive = false;
+              const reason = notification.getNotDisplayedReason?.() ?? 'unknown';
+              if (
+                reason === 'suppressed_by_user' ||
+                reason === 'browser_not_supported' ||
+                reason === 'unregistered_origin' ||
+                reason === 'secure_http_required'
+              ) {
+                oneTapSuppressedThisSession = true;
+              }
+              console.debug('[ANIBEATS Auth] Google One Tap not displayed:', reason);
+              return;
+            }
+
+            if (notification?.isSkippedMoment?.()) {
+              oneTapCurrentlyActive = false;
+              oneTapSuppressedThisSession = true;
+              console.debug(
+                '[ANIBEATS Auth] Google One Tap skipped:',
+                notification.getSkippedReason?.() ?? 'unknown'
+              );
+              return;
+            }
+
+            if (notification?.isDismissedMoment?.()) {
+              oneTapCurrentlyActive = false;
+              const reason = notification.getDismissedReason?.() ?? 'unknown';
+              if (reason !== 'credential_returned') {
+                oneTapSuppressedThisSession = true;
+              }
+              console.debug('[ANIBEATS Auth] Google One Tap dismissed:', reason);
+            }
+          } catch {
+            oneTapCurrentlyActive = false;
+          }
+        });
+      } catch (err) {
+        oneTapCurrentlyActive = false;
+        console.debug(
+          '[ANIBEATS Auth] Google One Tap unavailable:',
+          err instanceof Error ? err.message : 'unknown'
+        );
+      }
+    }, ONE_TAP_PROMPT_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [clientId, gsiReady, enableOneTap, disabled, hidden]);
+
   if (!clientId || hidden) {
     return null;
   }
 
   return (
-    <div className="w-full mb-2.5 space-y-2">
+    <div className="w-full mb-1.5 space-y-2">
       <div
         className={`w-full flex justify-center transition-opacity ${
           disabled ? 'opacity-60 pointer-events-none' : 'opacity-100'
@@ -477,8 +642,10 @@ export function GoogleSignInButton({
           ref={slotRef}
           onPointerDownCapture={() => {
             if (disabled) return;
-            if (lastPersistentError) {
-              onErrorRef.current?.(lastPersistentError);
+            cancelGoogleOneTap();
+            const blockingError = lastPersistentError ?? lastPassiveButtonError;
+            if (blockingError) {
+              onErrorRef.current?.(blockingError);
               return;
             }
             onInteractionStartRef.current?.();

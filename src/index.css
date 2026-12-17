@@ -269,7 +269,9 @@
     animation: none;
   }
 
-  .anibeats-loading-bar {
+  .anibeats-loading-bar,
+  .anibeats-orbit-cw,
+  .anibeats-orbit-ccw {
     animation: none;
   }
 }
@@ -289,14 +291,53 @@
   will-change: transform;
 }
 
-/* Match Google's light-scheme button iframe so dark-mode browsers keep its padding transparent instead of painting white strips */
+@keyframes anibeatsOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.anibeats-orbit-cw {
+  animation: anibeatsOrbitSpin 46s linear infinite;
+  will-change: transform;
+}
+
+.anibeats-orbit-ccw {
+  animation: anibeatsOrbitSpin 72s linear infinite reverse;
+  will-change: transform;
+}
+
+/* Keep browser autofill flat dark inside the engineered auth modal inputs */
+.anibeats-auth-input:-webkit-autofill,
+.anibeats-auth-input:-webkit-autofill:hover,
+.anibeats-auth-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #F4F2EE;
+  -webkit-box-shadow: 0 0 0 1000px #090A0D inset;
+  box-shadow: 0 0 0 1000px #090A0D inset;
+  caret-color: #3EB46D;
+  transition: background-color 9999s ease-out 0s;
+}
+
+.anibeats-auth-input:-webkit-autofill + .anibeats-auth-label {
+  transform: translateY(-13px) scale(0.74);
+  color: #A1A6B0;
+}
+
+/* Match Google's light-scheme button and One Tap iframes so dark-mode browsers keep transparent padding */
 .anibeats-gsi-button-slot,
-.anibeats-gsi-button-slot iframe {
+.anibeats-gsi-button-slot iframe,
+#credential_picker_container,
+#credential_picker_container iframe {
   color-scheme: light;
 }
 
-.anibeats-gsi-button-slot iframe {
+.anibeats-gsi-button-slot iframe,
+#credential_picker_container iframe {
   background-color: transparent;
 }
+
 
 
