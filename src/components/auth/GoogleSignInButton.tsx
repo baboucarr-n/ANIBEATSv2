@@ -21,6 +21,7 @@ interface GoogleIdInitializeConfig {
   color_scheme?: 'light' | 'dark';
   cancel_on_tap_outside?: boolean;
   use_fedcm_for_prompt?: boolean;
+  use_fedcm_for_button?: boolean;
 }
 
 interface GoogleRenderButtonOptions {
@@ -88,6 +89,15 @@ let activeCredentialHandler: ((idToken: string) => void) | null = null;
 let oneTapSuppressedThisSession = false;
 let oneTapCurrentlyActive = false;
 let oneTapCancelGeneration = 0;
+
+function hasPendingOneTap(): boolean {
+  if (oneTapCurrentlyActive) return true;
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.getElementById('credential_picker_container') ||
+      document.getElementById('credential_picker_iframe')
+  );
+}
 
 export function cancelGoogleOneTap(): void {
   oneTapCancelGeneration += 1;
@@ -184,6 +194,7 @@ function ensureGoogleInitialized(googleId: GoogleAccountsId, clientId: string) {
     color_scheme: 'dark',
     cancel_on_tap_outside: true,
     use_fedcm_for_prompt: true,
+    use_fedcm_for_button: false,
     callback: (response) => {
       oneTapCurrentlyActive = false;
       const token = typeof response?.credential === 'string' ? response.credential.trim() : '';
@@ -277,7 +288,14 @@ export function GoogleSignInButton({
           width: targetWidth,
           click_listener: () => {
             if (disabledRef.current) return;
-            cancelGoogleOneTap();
+            oneTapAttemptedRef.current = true;
+            oneTapCancelGeneration += 1;
+            // GIS invokes click_listener right after launching the button flow; only call
+            // google.accounts.id.cancel() here if One Tap is still active (e.g. direct iframe click
+            // where pointerdown did not reach slotRef) so a newly opened button flow is never aborted.
+            if (hasPendingOneTap()) {
+              cancelGoogleOneTap();
+            }
             onInteractionStartRef.current?.();
           },
         });
@@ -454,16 +472,24 @@ export function GoogleSignInButton({
   return (
     <div className="w-full mb-1.5 space-y-2">
       <div
+        aria-disabled={disabled || undefined}
         className={`w-full flex justify-center transition-opacity ${
-          disabled ? 'opacity-60 pointer-events-none' : 'opacity-100'
+          disabled ? 'opacity-60 pointer-events-none' : 'opacity-100 pointer-events-auto'
         }`}
       >
         <div
           ref={slotRef}
           onPointerDownCapture={() => {
             if (disabled) return;
+            oneTapAttemptedRef.current = true;
             cancelGoogleOneTap();
-            onInteractionStartRef.current?.();
+          }}
+          onKeyDownCapture={(event) => {
+            if (disabled) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              oneTapAttemptedRef.current = true;
+              cancelGoogleOneTap();
+            }
           }}
           className="anibeats-gsi-button-slot relative w-full max-w-[400px] h-[40px] rounded-[4px] overflow-hidden bg-[#202124] ring-1 ring-white/15 flex items-center justify-center"
         >
