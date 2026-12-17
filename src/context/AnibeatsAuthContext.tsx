@@ -12,11 +12,14 @@ import {
   anibeatsBackendApi,
   BackendApiError,
   clearMemoryTokens,
+  getServerWakeState,
   hasMemoryAccessToken,
   hasMemoryRefreshToken,
   IS_BACKEND_CONFIGURED,
   refreshSessionSingleFlight,
   setAuthLifecycleListeners,
+  subscribeServerWake,
+  type ServerWakeState,
 } from '../services/anibeatsBackendApi';
 
 export type AuthModalMode = 'login' | 'signup' | null;
@@ -32,6 +35,8 @@ interface AnibeatsAuthContextValue {
   isAuthenticated: boolean;
   isRestoring: boolean;
   isConfigured: boolean;
+  backendUnavailable: boolean;
+  serverWake: ServerWakeState;
   authModalMode: AuthModalMode;
   authModalNotice: string | null;
   authModalPrefillEmail: string;
@@ -39,6 +44,7 @@ interface AnibeatsAuthContextValue {
   openSignup: (notice?: string) => void;
   closeAuthModal: () => void;
   login: (payload: LoginPayload) => Promise<AuthActionResult>;
+  loginWithGoogle: (idToken: string) => Promise<AuthActionResult>;
   signup: (payload: SignupPayload) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
 }
@@ -52,9 +58,13 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
   const [isRestoring, setIsRestoring] = useState<boolean>(
     () => IS_BACKEND_CONFIGURED && (hasMemoryAccessToken() || hasMemoryRefreshToken())
   );
+  const [backendUnavailable, setBackendUnavailable] = useState(false);
+  const [serverWake, setServerWake] = useState<ServerWakeState>(() => getServerWakeState());
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(null);
   const [authModalNotice, setAuthModalNotice] = useState<string | null>(null);
   const [authModalPrefillEmail, setAuthModalPrefillEmail] = useState('');
+
+  useEffect(() => subscribeServerWake(setServerWake), []);
 
   const openLogin = useCallback((notice?: string, prefillEmail?: string) => {
     setAuthModalNotice(notice ?? null);
@@ -77,6 +87,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setAuthLifecycleListeners({
       onTokenRefreshed: (auth) => {
+        setBackendUnavailable(false);
         setUser(auth.user);
       },
       onSessionExpired: () => {
@@ -90,7 +101,8 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Restore session via GET /api/auth/me on mount when an in-memory token exists.
+  // Restore session via GET /api/auth/me on mount when a stored token exists.
+  // Never wipes stored tokens or pops a modal on transient outages so guest mode stays seamless.
   useEffect(() => {
     if (!IS_BACKEND_CONFIGURED) {
       setIsRestoring(false);
@@ -106,20 +118,34 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         if (!hasMemoryAccessToken() && hasMemoryRefreshToken()) {
-          const refreshed = await refreshSessionSingleFlight();
-          if (!refreshed) {
+          const refreshResult = await refreshSessionSingleFlight();
+          if (refreshResult.status === 'invalid') {
             clearMemoryTokens();
             if (!cancelled) setUser(null);
             return;
           }
+          if (refreshResult.status === 'unavailable') {
+            if (!cancelled) {
+              setBackendUnavailable(true);
+              setUser(null);
+            }
+            return;
+          }
         }
-        const me = await anibeatsBackendApi.getMe();
+        const me = await anibeatsBackendApi.getMe({ silentOnExpired: true });
         if (!cancelled) {
+          setBackendUnavailable(false);
           setUser(me);
         }
-      } catch {
-        clearMemoryTokens();
-        if (!cancelled) {
+      } catch (err) {
+        if (err instanceof BackendApiError && (err.status === 401 || err.status === 403)) {
+          clearMemoryTokens();
+          if (!cancelled) {
+            setUser(null);
+          }
+        } else if (!cancelled) {
+          // Backend is down or still waking up; keep playback usable in guest mode.
+          setBackendUnavailable(true);
           setUser(null);
         }
       } finally {
@@ -137,6 +163,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (payload: LoginPayload): Promise<AuthActionResult> => {
     try {
       const auth = await anibeatsBackendApi.login(payload);
+      setBackendUnavailable(false);
       setUser(auth.user);
       setAuthModalMode(null);
       setAuthModalNotice(null);
@@ -144,8 +171,15 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       return { ok: true };
     } catch (err) {
       if (err instanceof BackendApiError) {
-        if (err.isNetworkError) {
-          return { ok: false, error: err.message };
+        if (err.isWakeUpError || err.status === 429) {
+          return { ok: false, error: 'Server is still waking up. Please try again in a moment.' };
+        }
+        if (err.isNetworkError || err.status >= 500) {
+          setBackendUnavailable(true);
+          return {
+            ok: false,
+            error: 'Server is currently unreachable. You can keep listening in guest mode.',
+          };
         }
         if (err.status === 400 || err.status === 401 || err.status === 403) {
           return { ok: false, error: GENERIC_LOGIN_ERROR };
@@ -156,11 +190,46 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const loginWithGoogle = useCallback(async (idToken: string): Promise<AuthActionResult> => {
+    try {
+      const auth = await anibeatsBackendApi.loginWithGoogle(idToken);
+      setBackendUnavailable(false);
+      setUser(auth.user);
+      setAuthModalMode(null);
+      setAuthModalNotice(null);
+      setAuthModalPrefillEmail('');
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof BackendApiError) {
+        if (err.isWakeUpError || err.status === 429) {
+          return { ok: false, error: 'Server is still waking up. Please try again in a moment.' };
+        }
+        if (err.isNetworkError || err.status >= 500) {
+          setBackendUnavailable(true);
+          return {
+            ok: false,
+            error: 'Server is currently unreachable. You can keep listening in guest mode.',
+          };
+        }
+      }
+      return {
+        ok: false,
+        error: 'Unable to sign in with Google right now. Please try again or use email.',
+      };
+    }
+  }, []);
+
   const signup = useCallback(async (payload: SignupPayload): Promise<AuthActionResult> => {
     try {
       await anibeatsBackendApi.signup(payload);
     } catch (err) {
       if (err instanceof BackendApiError) {
+        if (err.isWakeUpError || err.status === 429) {
+          return { ok: false, error: 'Server is still waking up. Please try again in a moment.' };
+        }
+        if (err.isNetworkError || err.status >= 500) {
+          setBackendUnavailable(true);
+        }
         return {
           ok: false,
           error: err.message,
@@ -176,6 +245,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
         email: payload.email,
         password: payload.password,
       });
+      setBackendUnavailable(false);
       setUser(auth.user);
       setAuthModalMode(null);
       setAuthModalNotice(null);
@@ -200,6 +270,8 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: Boolean(user),
       isRestoring,
       isConfigured: IS_BACKEND_CONFIGURED,
+      backendUnavailable,
+      serverWake,
       authModalMode,
       authModalNotice,
       authModalPrefillEmail,
@@ -207,12 +279,15 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       openSignup,
       closeAuthModal,
       login,
+      loginWithGoogle,
       signup,
       logout,
     }),
     [
       user,
       isRestoring,
+      backendUnavailable,
+      serverWake,
       authModalMode,
       authModalNotice,
       authModalPrefillEmail,
@@ -220,6 +295,7 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       openSignup,
       closeAuthModal,
       login,
+      loginWithGoogle,
       signup,
       logout,
     ]

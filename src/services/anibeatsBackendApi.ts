@@ -16,17 +16,23 @@ import type {
   SignupPayload,
 } from '../types/anibeatsBackend';
 
+export const DEFAULT_BACKEND_API_URL = 'https://anibeats-backend.onrender.com';
+const AUTH_TOKENS_STORAGE_KEY = 'anibeats_auth_tokens_v1';
+const RENDER_WAKE_RETRY_SECONDS = 55;
+const MAX_TOKEN_LENGTH = 4096;
+const MAX_GOOGLE_ID_TOKEN_LENGTH = 16384;
+
 function resolveBackendBaseUrl(): string {
-  const raw = (import.meta.env.VITE_API_URL as string | undefined)?.trim() || '';
-  if (!raw) return '';
+  const raw =
+    (import.meta.env.VITE_API_URL as string | undefined)?.trim() || DEFAULT_BACKEND_API_URL;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return '';
+      return DEFAULT_BACKEND_API_URL;
     }
     return raw.replace(/\/+$/, '').replace(/\/api$/i, '');
   } catch {
-    return '';
+    return DEFAULT_BACKEND_API_URL;
   }
 }
 
@@ -38,6 +44,7 @@ export class BackendApiError extends Error {
   readonly fieldErrors?: Record<string, string>;
   readonly retryAfterSeconds?: number;
   readonly isNetworkError: boolean;
+  readonly isWakeUpError: boolean;
 
   constructor(
     status: number,
@@ -46,6 +53,7 @@ export class BackendApiError extends Error {
       fieldErrors?: Record<string, string>;
       retryAfterSeconds?: number;
       isNetworkError?: boolean;
+      isWakeUpError?: boolean;
     }
   ) {
     super(message);
@@ -54,13 +62,65 @@ export class BackendApiError extends Error {
     this.fieldErrors = options?.fieldErrors;
     this.retryAfterSeconds = options?.retryAfterSeconds;
     this.isNetworkError = Boolean(options?.isNetworkError);
+    this.isWakeUpError = Boolean(options?.isWakeUpError);
   }
 }
 
-// Keep tokens strictly in module memory (never written to localStorage or sessionStorage).
-let memoryAccessToken: string | null = null;
-let memoryRefreshToken: string | null = null;
-let refreshInFlight: Promise<AuthResponse | null> | null = null;
+function isValidTokenString(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= MAX_TOKEN_LENGTH &&
+    !/[\s\u0000-\u001F\u007F]/.test(value)
+  );
+}
+
+function readStoredTokens(): { accessToken: string | null; refreshToken: string | null } {
+  if (typeof window === 'undefined') {
+    return { accessToken: null, refreshToken: null };
+  }
+  try {
+    const raw = window.localStorage.getItem(AUTH_TOKENS_STORAGE_KEY);
+    if (!raw) return { accessToken: null, refreshToken: null };
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') {
+      return { accessToken: null, refreshToken: null };
+    }
+    const record = parsed as Record<string, unknown>;
+    const accessToken = isValidTokenString(record.accessToken) ? record.accessToken : null;
+    const refreshToken = isValidTokenString(record.refreshToken) ? record.refreshToken : null;
+    return { accessToken, refreshToken };
+  } catch {
+    return { accessToken: null, refreshToken: null };
+  }
+}
+
+function writeStoredTokens(accessToken: string | null, refreshToken: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!accessToken && !refreshToken) {
+      window.localStorage.removeItem(AUTH_TOKENS_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(
+      AUTH_TOKENS_STORAGE_KEY,
+      JSON.stringify({ accessToken, refreshToken })
+    );
+  } catch {
+    // Ignore storage quota / blocked storage errors (tokens remain active in memory).
+  }
+}
+
+const initialTokens = readStoredTokens();
+let memoryAccessToken: string | null = initialTokens.accessToken;
+let memoryRefreshToken: string | null = initialTokens.refreshToken;
+
+export type RefreshResult =
+  | { status: 'ok'; auth: AuthResponse }
+  | { status: 'invalid' }
+  | { status: 'unavailable' };
+
+let refreshInFlight: Promise<RefreshResult> | null = null;
 
 type SessionExpiredListener = () => void;
 type TokenRefreshedListener = (auth: AuthResponse) => void;
@@ -77,13 +137,15 @@ export function setAuthLifecycleListeners(listeners: {
 }
 
 export function setMemoryTokens(accessToken: string | null, refreshToken: string | null) {
-  memoryAccessToken = accessToken;
-  memoryRefreshToken = refreshToken;
+  memoryAccessToken = isValidTokenString(accessToken) ? accessToken : null;
+  memoryRefreshToken = isValidTokenString(refreshToken) ? refreshToken : null;
+  writeStoredTokens(memoryAccessToken, memoryRefreshToken);
 }
 
 export function clearMemoryTokens() {
   memoryAccessToken = null;
   memoryRefreshToken = null;
+  writeStoredTokens(null, null);
 }
 
 export function hasMemoryAccessToken(): boolean {
@@ -92,6 +154,88 @@ export function hasMemoryAccessToken(): boolean {
 
 export function hasMemoryRefreshToken(): boolean {
   return Boolean(memoryRefreshToken);
+}
+
+// Single-flight Render free-tier wake-up countdown state shared across concurrent 429s.
+export interface ServerWakeState {
+  active: boolean;
+  secondsRemaining: number;
+  message: string;
+}
+
+const IDLE_WAKE_STATE: ServerWakeState = {
+  active: false,
+  secondsRemaining: 0,
+  message: '',
+};
+
+let currentWakeState: ServerWakeState = IDLE_WAKE_STATE;
+const wakeListeners = new Set<(state: ServerWakeState) => void>();
+let wakeWaitInFlight: Promise<void> | null = null;
+
+function emitWakeState(next: ServerWakeState) {
+  currentWakeState = next;
+  for (const listener of wakeListeners) {
+    try {
+      listener(next);
+    } catch {
+      // keep notifying other listeners
+    }
+  }
+}
+
+export function getServerWakeState(): ServerWakeState {
+  return currentWakeState;
+}
+
+export function subscribeServerWake(listener: (state: ServerWakeState) => void): () => void {
+  wakeListeners.add(listener);
+  listener(currentWakeState);
+  return () => {
+    wakeListeners.delete(listener);
+  };
+}
+
+function waitForRenderWakeUp(seconds = RENDER_WAKE_RETRY_SECONDS): Promise<void> {
+  if (wakeWaitInFlight) {
+    return wakeWaitInFlight;
+  }
+
+  const totalSec = Math.max(1, Math.round(seconds));
+  const endsAt = Date.now() + totalSec * 1000;
+
+  wakeWaitInFlight = new Promise<void>((resolve) => {
+    emitWakeState({
+      active: true,
+      secondsRemaining: totalSec,
+      message: 'Waking up server... retrying',
+    });
+
+    if (typeof window === 'undefined') {
+      wakeWaitInFlight = null;
+      emitWakeState(IDLE_WAKE_STATE);
+      resolve();
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      const remaining = Math.ceil((endsAt - Date.now()) / 1000);
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        wakeWaitInFlight = null;
+        emitWakeState(IDLE_WAKE_STATE);
+        resolve();
+      } else {
+        emitWakeState({
+          active: true,
+          secondsRemaining: remaining,
+          message: 'Waking up server... retrying',
+        });
+      }
+    }, 1000);
+  });
+
+  return wakeWaitInFlight;
 }
 
 export function toSafeHttpUrl(value: string | null | undefined): string | undefined {
@@ -112,8 +256,16 @@ export function toSafeHttpUrl(value: string | null | undefined): string | undefi
 }
 
 export function normalizeSongKey(songTitle: string, artist: string): string {
-  const cleanTitle = songTitle.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
-  const cleanArtist = artist.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
+  const cleanTitle = songTitle
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  const cleanArtist = artist
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
   return `${cleanTitle}::${cleanArtist}`;
 }
 
@@ -132,14 +284,21 @@ function parseRetryAfter(headerValue: string | null): number | undefined {
   return undefined;
 }
 
-async function parseErrorResponse(res: Response): Promise<BackendApiError> {
-  let payload: ApiErrorDto | null = null;
-  try {
-    payload = (await res.json()) as ApiErrorDto;
-  } catch {
-    payload = null;
+async function readErrorPayload(res: Response): Promise<ApiErrorDto | null> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return null;
   }
-  const retryAfterSeconds = res.status === 429 ? parseRetryAfter(res.headers.get('Retry-After')) ?? 60 : undefined;
+  try {
+    return (await res.json()) as ApiErrorDto;
+  } catch {
+    return null;
+  }
+}
+
+function buildApiError(res: Response, payload: ApiErrorDto | null): BackendApiError {
+  const retryAfterSeconds =
+    res.status === 429 ? parseRetryAfter(res.headers.get('Retry-After')) ?? 60 : undefined;
   const message =
     payload && typeof payload.message === 'string' && payload.message.trim()
       ? payload.message.trim()
@@ -148,59 +307,78 @@ async function parseErrorResponse(res: Response): Promise<BackendApiError> {
         : res.status === 404
           ? 'Not found'
           : res.status === 429
-            ? 'Slow down, try again in a bit'
-            : 'Request failed. Please try again.';
+            ? 'Server is waking up. Please try again in a moment.'
+            : res.status >= 500
+              ? 'Server is temporarily unavailable. Guest mode is still active.'
+              : 'Request failed. Please try again.';
 
   const fieldErrors =
-    payload?.fieldErrors && typeof payload.fieldErrors === 'object' ? payload.fieldErrors : undefined;
+    payload?.fieldErrors && typeof payload.fieldErrors === 'object'
+      ? payload.fieldErrors
+      : undefined;
 
   return new BackendApiError(res.status, message, { fieldErrors, retryAfterSeconds });
 }
 
 function requireBaseUrl(): string {
-  if (!BACKEND_API_URL) {
-    throw new BackendApiError(
-      0,
-      'Backend API is not configured. Set VITE_API_URL to your backend server URL.',
-      { isNetworkError: true }
-    );
-  }
-  return BACKEND_API_URL;
+  return BACKEND_API_URL || DEFAULT_BACKEND_API_URL;
 }
 
 // Single-flight refresh prevents concurrent 401s from replaying a rotated refresh token.
-export async function refreshSessionSingleFlight(): Promise<AuthResponse | null> {
-  if (!memoryRefreshToken || !BACKEND_API_URL) {
-    return null;
+export async function refreshSessionSingleFlight(): Promise<RefreshResult> {
+  if (!memoryRefreshToken) {
+    return { status: 'invalid' };
   }
   if (refreshInFlight) {
     return refreshInFlight;
   }
 
+  const baseUrl = requireBaseUrl();
   const tokenToUse = memoryRefreshToken;
-  refreshInFlight = (async () => {
+
+  refreshInFlight = (async (): Promise<RefreshResult> => {
     try {
-      const res = await fetch(`${BACKEND_API_URL}/api/auth/refresh`, {
-        method: 'POST',
-        credentials: 'omit',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ refreshToken: tokenToUse }),
-      });
-      if (!res.ok) {
-        return null;
-      }
-      const data = (await res.json()) as AuthResponse;
-      if (!data?.accessToken || !data?.refreshToken || !data?.user) {
-        return null;
-      }
-      setMemoryTokens(data.accessToken, data.refreshToken);
-      onTokenRefreshed?.(data);
-      return data;
+      const attempt = async (hasRetriedWake: boolean): Promise<RefreshResult> => {
+        let res: Response;
+        try {
+          res = await fetch(`${baseUrl}/api/auth/refresh`, {
+            method: 'POST',
+            credentials: 'omit',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ refreshToken: tokenToUse }),
+          });
+        } catch {
+          return { status: 'unavailable' };
+        }
+
+        if (res.status === 429 && !hasRetriedWake) {
+          await waitForRenderWakeUp(RENDER_WAKE_RETRY_SECONDS);
+          return attempt(true);
+        }
+
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          return { status: 'invalid' };
+        }
+
+        if (!res.ok) {
+          return { status: 'unavailable' };
+        }
+
+        const data = (await res.json()) as AuthResponse;
+        if (!isValidTokenString(data?.accessToken) || !isValidTokenString(data?.refreshToken) || !data?.user) {
+          return { status: 'invalid' };
+        }
+        setMemoryTokens(data.accessToken, data.refreshToken);
+        onTokenRefreshed?.(data);
+        return { status: 'ok', auth: data };
+      };
+
+      return await attempt(false);
     } catch {
-      return null;
+      return { status: 'unavailable' };
     } finally {
       refreshInFlight = null;
     }
@@ -215,11 +393,21 @@ interface RequestOptions {
   auth?: boolean;
   allowRefresh?: boolean;
   hasRetried?: boolean;
+  hasRetriedWake?: boolean;
+  notifyOnSessionExpired?: boolean;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const baseUrl = requireBaseUrl();
-  const { method = 'GET', body, auth = true, allowRefresh = true, hasRetried = false } = options;
+  const {
+    method = 'GET',
+    body,
+    auth = true,
+    allowRefresh = true,
+    hasRetried = false,
+    hasRetriedWake = false,
+    notifyOnSessionExpired = true,
+  } = options;
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -240,36 +428,80 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new BackendApiError(0, 'Unable to reach the server. Check your connection and try again.', {
-      isNetworkError: true,
-    });
+    throw new BackendApiError(
+      0,
+      'Unable to reach the server. You can keep listening in guest mode.',
+      { isNetworkError: true }
+    );
+  }
+
+  // Handle 429 from Render free-tier sleep: show banner & auto-retry once after 55 seconds.
+  if (res.status === 429) {
+    const payload = await readErrorPayload(res);
+    const bodyMessage =
+      payload && typeof payload.message === 'string' ? payload.message.trim() : '';
+    const isPopSpamLimit =
+      method === 'POST' && path.startsWith('/api/pops') && /too many pops/i.test(bodyMessage);
+
+    if (!isPopSpamLimit) {
+      if (!hasRetriedWake) {
+        await waitForRenderWakeUp(RENDER_WAKE_RETRY_SECONDS);
+        return request<T>(path, { ...options, hasRetriedWake: true });
+      }
+      throw new BackendApiError(
+        429,
+        'Server is still waking up. Please try again in a moment.',
+        { retryAfterSeconds: RENDER_WAKE_RETRY_SECONDS, isWakeUpError: true }
+      );
+    }
+
+    throw buildApiError(res, payload);
   }
 
   if (res.status === 401 && auth && allowRefresh && !hasRetried) {
-    const refreshed = await refreshSessionSingleFlight();
-    if (refreshed) {
+    const refreshResult = await refreshSessionSingleFlight();
+    if (refreshResult.status === 'ok') {
       return request<T>(path, { ...options, hasRetried: true });
     }
+    if (refreshResult.status === 'unavailable') {
+      throw new BackendApiError(
+        503,
+        'Server is temporarily unavailable. You can keep listening in guest mode.',
+        { isNetworkError: true }
+      );
+    }
     clearMemoryTokens();
-    onSessionExpired?.();
+    if (notifyOnSessionExpired) {
+      onSessionExpired?.();
+    }
     throw new BackendApiError(401, 'Your session has expired. Please log in again.');
   }
 
   if (res.status === 401 && auth && hasRetried) {
     clearMemoryTokens();
-    onSessionExpired?.();
+    if (notifyOnSessionExpired) {
+      onSessionExpired?.();
+    }
     throw new BackendApiError(401, 'Your session has expired. Please log in again.');
   }
 
   if (!res.ok) {
-    throw await parseErrorResponse(res);
+    const payload = await readErrorPayload(res);
+    throw buildApiError(res, payload);
   }
 
   if (res.status === 204) {
     return undefined as T;
   }
 
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new BackendApiError(
+      res.status,
+      'Received an unexpected response from the server. Please try again.'
+    );
+  }
 }
 
 export const anibeatsBackendApi = {
@@ -300,14 +532,40 @@ export const anibeatsBackendApi = {
     return data;
   },
 
+  async loginWithGoogle(idToken: string): Promise<AuthResponse> {
+    const trimmed = typeof idToken === 'string' ? idToken.trim() : '';
+    if (
+      !trimmed ||
+      trimmed.length > MAX_GOOGLE_ID_TOKEN_LENGTH ||
+      /[\s\u0000-\u001F\u007F]/.test(trimmed)
+    ) {
+      throw new BackendApiError(400, 'Invalid Google sign-in token.');
+    }
+    const data = await request<AuthResponse>('/api/auth/google', {
+      method: 'POST',
+      auth: false,
+      allowRefresh: false,
+      body: { idToken: trimmed },
+    });
+    if (!isValidTokenString(data?.accessToken) || !data?.user?.email) {
+      throw new BackendApiError(
+        502,
+        'Unable to sign in with Google right now. Please try again.'
+      );
+    }
+    setMemoryTokens(data.accessToken, data.refreshToken ?? null);
+    return data;
+  },
+
   async logout(): Promise<void> {
     const tokenToRevoke = memoryRefreshToken;
     clearMemoryTokens();
-    if (!tokenToRevoke || !BACKEND_API_URL) {
+    if (!tokenToRevoke) {
       return;
     }
+    const baseUrl = requireBaseUrl();
     try {
-      await fetch(`${BACKEND_API_URL}/api/auth/logout`, {
+      await fetch(`${baseUrl}/api/auth/logout`, {
         method: 'POST',
         credentials: 'omit',
         headers: {
@@ -321,10 +579,15 @@ export const anibeatsBackendApi = {
     }
   },
 
-  getMe(): Promise<BackendUser> {
-    return request<BackendUser>('/api/auth/me', { method: 'GET', auth: true });
+  getMe(options?: { silentOnExpired?: boolean }): Promise<BackendUser> {
+    return request<BackendUser>('/api/auth/me', {
+      method: 'GET',
+      auth: true,
+      notifyOnSessionExpired: !options?.silentOnExpired,
+    });
   },
 
+  // Matches anibeats-backend LikedSongController (@RequestMapping("/api/users/me/liked")).
   getLikedSongs(page = 0, size = 50): Promise<PageResponse<LikedSongDto>> {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     return request<PageResponse<LikedSongDto>>(`/api/users/me/liked?${params.toString()}`, {
@@ -381,7 +644,10 @@ export const anibeatsBackendApi = {
     });
   },
 
-  addSongToPlaylist(playlistId: string, payload: AddPlaylistSongPayload): Promise<PlaylistSongDto> {
+  addSongToPlaylist(
+    playlistId: string,
+    payload: AddPlaylistSongPayload
+  ): Promise<PlaylistSongDto> {
     const body: AddPlaylistSongPayload = {
       songTitle: payload.songTitle.trim(),
       artist: payload.artist.trim(),
@@ -428,7 +694,7 @@ export const anibeatsBackendApi = {
     });
   },
 
-  getRecentPops(page = 0, size = 20): Promise<PageResponse<PopDto>> {
+  getRecentPops(page = 0, size = 50): Promise<PageResponse<PopDto>> {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     return request<PageResponse<PopDto>>(`/api/pops?${params.toString()}`, {
       method: 'GET',

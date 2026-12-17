@@ -79,6 +79,7 @@ import {
   BeatsSearchResultsPage,
 } from './BeatsSearchAndNewMusic';
 import { BeatsVibeLabSection } from './BeatsVibeLabSection';
+import { AddToPlaylistButton } from './library/AddToPlaylistButton';
 import { LikedSongsSection } from './library/LikedSongsSection';
 import { MyPlaylistsSection } from './library/MyPlaylistsSection';
 import { PopsFeedSection } from './library/PopsFeedSection';
@@ -3427,12 +3428,12 @@ export function BeatsUniverseSection() {
   );
 
   const handleToggleFavorite = useCallback(
-    (trackId: string) => {
+    (trackId: string, fallbackMeta?: SongMetadataInput) => {
       if (!auth.isAuthenticated) {
         auth.openLogin('Log in to like and save songs.');
         return;
       }
-      const meta = resolveTrackMetaById(trackId);
+      const meta = resolveTrackMetaById(trackId) ?? fallbackMeta ?? null;
       if (!meta) return;
       void library.toggleLikeSong(meta).then((res) => {
         if (!res.ok && res.reason === 'error' && res.message) {
@@ -4195,6 +4196,15 @@ export function BeatsUniverseSection() {
                     }`}
                   />
                 </button>
+
+                {currentSongMeta && (
+                  <AddToPlaylistButton
+                    song={currentSongMeta}
+                    size="md"
+                    variant="box"
+                    className="rounded-xl"
+                  />
+                )}
               </>
             )}
           </div>
@@ -4606,6 +4616,41 @@ export function BeatsUniverseSection() {
 
                                       <button
                                         type="button"
+                                        onClick={() => handleToggleFavorite(song.id)}
+                                        aria-pressed={favoriteIds.includes(song.id)}
+                                        aria-label={
+                                          favoriteIds.includes(song.id)
+                                            ? `Remove ${song.title} from liked songs`
+                                            : `Like ${song.title}`
+                                        }
+                                        className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                          favoriteIds.includes(song.id)
+                                            ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                                            : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                                        }`}
+                                      >
+                                        <Heart
+                                          className={`w-3 h-3 ${
+                                            favoriteIds.includes(song.id) ? 'fill-current' : ''
+                                          }`}
+                                        />
+                                      </button>
+
+                                      <AddToPlaylistButton
+                                        song={{
+                                          songTitle: song.title,
+                                          artist: song.artist,
+                                          coverUrl: song.cover_url,
+                                          previewUrl: song.preview_url,
+                                          fullUrl: song.audio_url,
+                                        }}
+                                        size="xs"
+                                        variant="box"
+                                        className="rounded-lg"
+                                      />
+
+                                      <button
+                                        type="button"
                                         onClick={() => {
                                           setSearchOpen(false);
                                           if (isPlayingThis) {
@@ -5003,11 +5048,12 @@ export function BeatsUniverseSection() {
                     <User className="w-3.5 h-3.5 text-[#EA843D]" aria-hidden="true" />
                   )}
                   <span
-                    className={`max-w-[96px] sm:max-w-[120px] truncate ${
+                    title={auth.user.email}
+                    className={`max-w-[150px] sm:max-w-[210px] truncate ${
                       activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : ''
                     }`}
                   >
-                    {auth.user.username}
+                    {auth.user.email}
                   </span>
                 </button>
 
@@ -5015,13 +5061,17 @@ export function BeatsUniverseSection() {
                   <div className="absolute right-0 top-11 w-64 rounded-2xl bg-[#0A0C12] border border-white/10 p-3 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.92)] z-50 space-y-1">
                     <div className="px-2 pb-2 mb-1 border-b border-white/[0.08]">
                       <p
+                        title={auth.user.email}
                         className={`text-sm font-bold truncate ${
                           activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : 'text-white'
                         }`}
                       >
-                        {auth.user.username}
+                        {auth.user.email}
                       </p>
-                      <p className="font-data text-[11px] text-zinc-400 tabular-nums">
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        @{auth.user.username}
+                      </p>
+                      <p className="font-data text-[11px] text-zinc-400 tabular-nums mt-0.5">
                         {activeUserProfile
                           ? `${activeUserProfile.rank.title} · ${activeUserProfile.points} pts`
                           : 'Listener Profile'}
@@ -5492,6 +5542,54 @@ export function BeatsUniverseSection() {
                                     {roomPopCounts[featuredTrack.id] ?? 0}
                                   </span>
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleFavorite(featuredTrack.id, {
+                                      songTitle: featuredTrack.title,
+                                      artist: featuredTrack.artist,
+                                      coverUrl:
+                                        ('artworkUrl' in featuredTrack
+                                          ? featuredTrack.artworkUrl
+                                          : undefined) || ROOM_COVER_MAP[featuredRoomKey],
+                                      previewUrl: featuredTrack.previewUrl,
+                                      fullUrl: featuredTrack.mp3Url,
+                                    })
+                                  }
+                                  aria-pressed={library.isSongLiked(featuredTrack.title, featuredTrack.artist)}
+                                  aria-label={
+                                    library.isSongLiked(featuredTrack.title, featuredTrack.artist)
+                                      ? `Remove ${featuredTrack.title} from liked songs`
+                                      : `Like ${featuredTrack.title}`
+                                  }
+                                  className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                    library.isSongLiked(featuredTrack.title, featuredTrack.artist)
+                                      ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
+                                      : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`w-3.5 h-3.5 ${
+                                      library.isSongLiked(featuredTrack.title, featuredTrack.artist)
+                                        ? 'fill-current'
+                                        : ''
+                                    }`}
+                                  />
+                                </button>
+                                <AddToPlaylistButton
+                                  song={{
+                                    songTitle: featuredTrack.title,
+                                    artist: featuredTrack.artist,
+                                    coverUrl:
+                                      ('artworkUrl' in featuredTrack
+                                        ? featuredTrack.artworkUrl
+                                        : undefined) || ROOM_COVER_MAP[featuredRoomKey],
+                                    previewUrl: featuredTrack.previewUrl,
+                                    fullUrl: featuredTrack.mp3Url,
+                                  }}
+                                  size="sm"
+                                  variant="box"
+                                />
                               </div>
                             </div>
                           );
@@ -5682,6 +5780,18 @@ export function BeatsUniverseSection() {
                                       }`}
                                     />
                                   </button>
+
+                                  <AddToPlaylistButton
+                                    song={{
+                                      songTitle: track.title,
+                                      artist: track.artist,
+                                      coverUrl: coverImg,
+                                      previewUrl: track.previewUrl,
+                                      fullUrl: track.mp3Url,
+                                    }}
+                                    size="sm"
+                                    variant="box"
+                                  />
 
                                   {canPlayTrack && (
                                     <button
@@ -5999,6 +6109,19 @@ export function BeatsUniverseSection() {
                                         />
                                       </button>
 
+                                      <AddToPlaylistButton
+                                        song={{
+                                          songTitle: song.title,
+                                          artist: song.artist,
+                                          coverUrl: song.cover_url,
+                                          previewUrl: song.preview_url,
+                                          fullUrl: song.audio_url,
+                                        }}
+                                        size="xs"
+                                        variant="box"
+                                        className="rounded-lg"
+                                      />
+
                                       <OfflineDownloadButton
                                         target={{ kind: 'song', song }}
                                         compact
@@ -6311,25 +6434,45 @@ export function BeatsUniverseSection() {
 
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleFavorite(item.trackKey)}
-                                    aria-pressed={favoriteIds.includes(item.trackKey)}
+                                    onClick={() =>
+                                      handleToggleFavorite(item.trackKey, {
+                                        songTitle: item.title,
+                                        artist: item.artist,
+                                        coverUrl: item.artworkUrl,
+                                        fullUrl: item.mp3Url,
+                                      })
+                                    }
+                                    aria-pressed={library.isSongLiked(item.title, item.artist)}
                                     aria-label={
-                                      favoriteIds.includes(item.trackKey)
+                                      library.isSongLiked(item.title, item.artist)
                                         ? `Remove ${item.title} from liked songs`
                                         : `Like ${item.title}`
                                     }
                                     className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
-                                      favoriteIds.includes(item.trackKey)
+                                      library.isSongLiked(item.title, item.artist)
                                         ? 'bg-[#EA843D]/15 border-[#EA843D] text-[#EA843D]'
                                         : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
                                     }`}
                                   >
                                     <Heart
                                       className={`w-3.5 h-3.5 ${
-                                        favoriteIds.includes(item.trackKey) ? 'fill-current' : ''
+                                        library.isSongLiked(item.title, item.artist)
+                                          ? 'fill-current'
+                                          : ''
                                       }`}
                                     />
                                   </button>
+
+                                  <AddToPlaylistButton
+                                    song={{
+                                      songTitle: item.title,
+                                      artist: item.artist,
+                                      coverUrl: item.artworkUrl,
+                                      fullUrl: item.mp3Url,
+                                    }}
+                                    size="sm"
+                                    variant="box"
+                                  />
 
                                   <button
                                     type="button"
@@ -6576,9 +6719,15 @@ export function BeatsUniverseSection() {
                     onTogglePlayPause={() => sonicPlayerRef.current?.togglePlay()}
                     onPlayMixFromTop={handlePlayVibeMixFromTop}
                     onToggleFavoriteSong={(song) => {
-                      const alreadyFav = favoriteIds.includes(song.id);
-                      handleToggleFavorite(song.id);
-                      if (!alreadyFav && song.vibeStyle) {
+                      const alreadyFav = library.isSongLiked(song.title, song.artist);
+                      handleToggleFavorite(song.id, {
+                        songTitle: song.title,
+                        artist: song.artist,
+                        coverUrl: song.cover_url,
+                        previewUrl: song.preview_url,
+                        fullUrl: song.audio_url,
+                      });
+                      if (auth.isAuthenticated && !alreadyFav && song.vibeStyle) {
                         handleLearnVibeStyle(song.vibeStyle, 'boost');
                       }
                     }}
@@ -7187,6 +7336,19 @@ export function BeatsUniverseSection() {
                                       }`}
                                     />
                                   </button>
+
+                                  <AddToPlaylistButton
+                                    song={{
+                                      songTitle: song.title,
+                                      artist: song.artist,
+                                      coverUrl: song.cover_url,
+                                      previewUrl: song.preview_url,
+                                      fullUrl: song.audio_url,
+                                    }}
+                                    size="xs"
+                                    variant="box"
+                                    className="rounded-lg"
+                                  />
 
                                   <OfflineDownloadButton
                                     target={{ kind: 'song', song }}
@@ -7880,6 +8042,17 @@ export function BeatsUniverseSection() {
                                                   }`}
                                                 />
                                               </button>
+
+                                              <AddToPlaylistButton
+                                                song={{
+                                                  songTitle: track.title,
+                                                  artist: track.artist,
+                                                  coverUrl: ROOM_COVER_MAP[standardRoomKey],
+                                                  previewUrl: track.previewUrl,
+                                                  fullUrl: track.mp3Url,
+                                                }}
+                                                size="xs"
+                                              />
                                             </div>
                                           </div>
                                         </div>

@@ -8,6 +8,7 @@ import {
 import type { TrackPlayMode } from '../types/sonicOrb';
 import type { ListenBrainzInsightsPayload } from '../types/beatsLive';
 import { formatWeeklyListens, getArtistWeeklyStats } from '../utils/listenBrainzHelpers';
+import { AddToPlaylistButton } from './library/AddToPlaylistButton';
 
 export interface CuratedTrackPopInput {
   trackKey: string;
@@ -224,18 +225,29 @@ export function ElsewhereRoomSubsection({
                       {entry.track.artist} · {formatDurationMs(entry.track.durationMs)}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleFavorite(entry.track.id)}
-                    aria-label={isSaved ? `Remove ${entry.track.title} from saved` : `Save ${entry.track.title}`}
-                    className={`w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                      isSaved
-                        ? 'bg-[#EA843D]/15 text-[#EA843D]'
-                        : 'text-zinc-500 hover:text-white hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <AddToPlaylistButton
+                      song={{
+                        songTitle: entry.track.title,
+                        artist: entry.track.artist,
+                        previewUrl: entry.track.previewUrl,
+                        fullUrl: entry.track.mp3Url,
+                      }}
+                      size="sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavorite(entry.track.id)}
+                      aria-label={isSaved ? `Remove ${entry.track.title} from saved` : `Save ${entry.track.title}`}
+                      className={`w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                        isSaved
+                          ? 'bg-[#EA843D]/15 text-[#EA843D]'
+                          : 'text-zinc-500 hover:text-white hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-1.5">

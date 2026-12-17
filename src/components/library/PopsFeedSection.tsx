@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -7,11 +8,20 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Trophy,
 } from 'lucide-react';
 import { useAnibeatsAuth } from '../../context/AnibeatsAuthContext';
 import { useAnibeatsLibrary } from '../../context/AnibeatsLibraryContext';
 import { normalizeSongKey } from '../../services/anibeatsBackendApi';
 import type { PopDto } from '../../types/anibeatsBackend';
+import { AddToPlaylistButton } from './AddToPlaylistButton';
+
+function getRankBadgeClass(rank: number): string {
+  if (rank === 1) return 'bg-[#F5B041]/20 border-[#F5B041]/50 text-[#F5B041]';
+  if (rank === 2) return 'bg-zinc-200/15 border-zinc-300/35 text-zinc-200';
+  if (rank === 3) return 'bg-[#EA843D]/20 border-[#EA843D]/45 text-[#EA843D]';
+  return 'bg-white/[0.04] border-white/10 text-zinc-400';
+}
 
 export function formatPopRelativeTime(iso: string): string {
   const ts = Date.parse(iso);
@@ -63,8 +73,60 @@ export function PopsFeedSection({
     poppingSongKey,
     popCooldownSeconds,
     isSongPopped,
+    getPopCount,
     refreshPops,
   } = useAnibeatsLibrary();
+
+  const { rankedSongs, rankByKey } = useMemo(() => {
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        songTitle: string;
+        artist: string;
+        observedCount: number;
+        latestTs: number;
+        samplePop: PopDto;
+      }
+    >();
+
+    for (const pop of pops) {
+      const key = normalizeSongKey(pop.songTitle, pop.artist);
+      const ts = Date.parse(pop.createdAt);
+      const safeTs = Number.isFinite(ts) ? ts : 0;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.observedCount += 1;
+        if (safeTs > existing.latestTs) {
+          existing.latestTs = safeTs;
+          existing.samplePop = pop;
+        }
+      } else {
+        grouped.set(key, {
+          key,
+          songTitle: pop.songTitle,
+          artist: pop.artist,
+          observedCount: 1,
+          latestTs: safeTs,
+          samplePop: pop,
+        });
+      }
+    }
+
+    const sorted = Array.from(grouped.values())
+      .map((entry) => ({
+        ...entry,
+        count: Math.max(entry.observedCount, getPopCount(entry.songTitle, entry.artist)),
+      }))
+      .sort((a, b) => b.count - a.count || b.latestTs - a.latestTs);
+
+    const map = new Map<string, number>();
+    sorted.forEach((entry, idx) => {
+      map.set(entry.key, idx + 1);
+    });
+
+    return { rankedSongs: sorted, rankByKey: map };
+  }, [pops, getPopCount]);
 
   const currentKey =
     nowPlayingTitle.trim() && nowPlayingArtist.trim()
@@ -135,26 +197,36 @@ export function PopsFeedSection({
           </div>
         ) : (
           <div className="space-y-1.5">
-            {visible.map((pop) => (
-              <button
-                key={pop.id}
-                type="button"
-                onClick={() => onPlayPop(pop)}
-                className="w-full text-left rounded-xl border border-white/[0.07] bg-[#060609] hover:border-[#EA843D]/45 hover:bg-[#100D0B] px-3 py-2 cursor-pointer transition-colors min-w-0"
-              >
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#EA843D] truncate min-w-0">
-                    <Flame className="w-3 h-3 fill-current shrink-0" />
-                    <span className="truncate">{pop.username}</span>
-                  </span>
-                  <span className="font-data text-zinc-500 tabular-nums shrink-0">
-                    {formatRelativeTime(pop.createdAt)}
-                  </span>
-                </div>
-                <p className="text-xs font-semibold text-white truncate mt-0.5">{pop.songTitle}</p>
-                <p className="text-[11px] text-zinc-400 truncate">{pop.artist}</p>
-              </button>
-            ))}
+            {visible.map((pop) => {
+              const rank = rankByKey.get(normalizeSongKey(pop.songTitle, pop.artist));
+              return (
+                <button
+                  key={pop.id}
+                  type="button"
+                  onClick={() => onPlayPop(pop)}
+                  className="w-full text-left rounded-xl border border-white/[0.07] bg-[#060609] hover:border-[#EA843D]/45 hover:bg-[#100D0B] px-3 py-2 cursor-pointer transition-colors min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#EA843D] truncate min-w-0">
+                      {rank !== undefined && (
+                        <span
+                          className={`font-data font-bold tabular-nums px-1.5 py-0.5 rounded border text-[9px] leading-none shrink-0 ${getRankBadgeClass(rank)}`}
+                        >
+                          #{rank}
+                        </span>
+                      )}
+                      <Flame className="w-3 h-3 fill-current shrink-0" />
+                      <span className="truncate">{pop.username}</span>
+                    </span>
+                    <span className="font-data text-zinc-500 tabular-nums shrink-0">
+                      {formatRelativeTime(pop.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-white truncate mt-0.5">{pop.songTitle}</p>
+                  <p className="text-[11px] text-zinc-400 truncate">{pop.artist}</p>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -311,41 +383,117 @@ export function PopsFeedSection({
             </div>
           )}
 
-          <div className="rounded-2xl border border-white/10 bg-[#0A0B0F] divide-y divide-white/[0.06] overflow-hidden">
-            {pops.map((pop) => (
-              <div
-                key={pop.id}
-                className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.03] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-xl bg-[#EA843D]/15 border border-[#EA843D]/30 text-[#EA843D] inline-flex items-center justify-center shrink-0">
-                    <Flame className="w-4 h-4 fill-current" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white truncate">{pop.songTitle}</p>
-                    <p className="text-xs text-zinc-400 truncate mt-0.5">
-                      {pop.artist} ·{' '}
-                      <span className="text-[#EA843D] font-medium">{pop.username}</span>
-                    </p>
-                  </div>
+          {rankedSongs.length > 0 && (
+            <div className="rounded-2xl border border-white/10 bg-[#0A0B0F] overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06] bg-[#070709]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Trophy className="w-4 h-4 text-[#EA843D] shrink-0" />
+                  <h3 className="text-sm font-bold text-white tracking-tight truncate">
+                    POP Ranking
+                  </h3>
                 </div>
-
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <span className="font-data text-[11px] text-zinc-500 tabular-nums">
-                    {formatRelativeTime(pop.createdAt)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onPlayPop(pop)}
-                    aria-label={`Play ${pop.songTitle} by ${pop.artist}`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0D0E14] border border-white/10 text-[11px] font-semibold text-zinc-200 hover:border-[#EA843D]/60 hover:text-white cursor-pointer transition-colors"
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span className="hidden sm:inline">Play</span>
-                  </button>
-                </div>
+                <span className="font-data text-[11px] text-zinc-400 tabular-nums shrink-0">
+                  Top {Math.min(10, rankedSongs.length)}
+                </span>
               </div>
-            ))}
+              <div className="divide-y divide-white/[0.06]">
+                {rankedSongs.slice(0, 10).map((entry, idx) => {
+                  const rank = idx + 1;
+                  return (
+                    <div
+                      key={entry.key}
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/[0.03] transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span
+                          className={`w-8 h-8 rounded-lg border font-data text-xs font-bold tabular-nums inline-flex items-center justify-center shrink-0 ${getRankBadgeClass(rank)}`}
+                        >
+                          #{rank}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-white truncate">
+                            {entry.songTitle}
+                          </p>
+                          <p className="text-xs text-zinc-400 truncate mt-0.5">{entry.artist}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1 font-data text-[11px] font-bold tabular-nums text-[#EA843D] px-2 py-1 rounded-md bg-[#EA843D]/10 border border-[#EA843D]/25">
+                          <Flame className="w-3 h-3 fill-current" />
+                          {entry.count} {entry.count === 1 ? 'POP' : 'POPs'}
+                        </span>
+                        <AddToPlaylistButton
+                          song={{ songTitle: entry.songTitle, artist: entry.artist }}
+                          size="sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onPlayPop(entry.samplePop)}
+                          aria-label={`Play ${entry.songTitle} by ${entry.artist}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0D0E14] border border-white/10 text-[11px] font-semibold text-zinc-200 hover:border-[#EA843D]/60 hover:text-white cursor-pointer transition-colors"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span className="hidden sm:inline">Play</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-2xl border border-white/10 bg-[#0A0B0F] divide-y divide-white/[0.06] overflow-hidden">
+            {pops.map((pop) => {
+              const rank = rankByKey.get(normalizeSongKey(pop.songTitle, pop.artist));
+              return (
+                <div
+                  key={pop.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-9 h-9 rounded-xl bg-[#EA843D]/15 border border-[#EA843D]/30 text-[#EA843D] inline-flex items-center justify-center shrink-0">
+                      <Flame className="w-4 h-4 fill-current" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">{pop.songTitle}</p>
+                        {rank !== undefined && (
+                          <span
+                            className={`font-data text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded border leading-none shrink-0 ${getRankBadgeClass(rank)}`}
+                          >
+                            #{rank}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-zinc-400 truncate mt-0.5">
+                        {pop.artist} ·{' '}
+                        <span className="text-[#EA843D] font-medium">{pop.username}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-data text-[11px] text-zinc-500 tabular-nums hidden sm:inline">
+                      {formatRelativeTime(pop.createdAt)}
+                    </span>
+                    <AddToPlaylistButton
+                      song={{ songTitle: pop.songTitle, artist: pop.artist }}
+                      size="sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onPlayPop(pop)}
+                      aria-label={`Play ${pop.songTitle} by ${pop.artist}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0D0E14] border border-white/10 text-[11px] font-semibold text-zinc-200 hover:border-[#EA843D]/60 hover:text-white cursor-pointer transition-colors"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span className="hidden sm:inline">Play</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {(popsTotalPages > 1 || popsHasPrevious || popsHasNext) && (

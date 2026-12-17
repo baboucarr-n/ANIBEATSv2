@@ -3,6 +3,7 @@ import { useAnibeatsAuth } from '../../context/AnibeatsAuthContext';
 import { useAnibeatsLibrary } from '../../context/AnibeatsLibraryContext';
 import { normalizeSongKey, toSafeHttpUrl } from '../../services/anibeatsBackendApi';
 import type { SongMetadataInput } from '../../types/anibeatsBackend';
+import { AddToPlaylistButton } from './AddToPlaylistButton';
 
 interface LikedSongsSectionProps {
   onBackToLobby: () => void;
@@ -286,6 +287,8 @@ export function LikedSongsSection({
                         </>
                       )}
                     </button>
+
+                    <AddToPlaylistButton song={queuePayload[idx]} size="sm" />
 
                     <button
                       type="button"

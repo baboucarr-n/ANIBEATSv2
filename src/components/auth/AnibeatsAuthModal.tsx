@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, Loader2, Lock, Mail, Sparkles, User, X } from 'lucide-react';
 import { useAnibeatsAuth } from '../../context/AnibeatsAuthContext';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -9,16 +10,36 @@ function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
+function generateUsernameFromEmail(email: string): string {
+  const localPart = email.split('@')[0] || 'listener';
+  const cleaned = localPart
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 27);
+  const prefix = cleaned.length > 0 ? cleaned : 'listener';
+  let suffixNum = 1000;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    suffixNum = 1000 + (buf[0] % 9000);
+  }
+  return `${prefix}_${suffixNum}`;
+}
+
 export function AnibeatsAuthModal() {
   const {
     authModalMode,
     authModalNotice,
     authModalPrefillEmail,
     isConfigured,
+    serverWake,
     openLogin,
     openSignup,
     closeAuthModal,
     login,
+    loginWithGoogle,
     signup,
   } = useAnibeatsAuth();
 
@@ -29,6 +50,8 @@ export function AnibeatsAuthModal() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -41,6 +64,8 @@ export function AnibeatsAuthModal() {
       setFormError(null);
       setFieldErrors({});
       setSubmitting(false);
+      setGoogleSubmitting(false);
+      submittingRef.current = false;
       return;
     }
     setPassword('');
@@ -55,13 +80,38 @@ export function AnibeatsAuthModal() {
   useEffect(() => {
     if (!authModalMode) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) {
+      if (event.key === 'Escape' && (!submitting || serverWake.active)) {
         closeAuthModal();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [authModalMode, submitting, closeAuthModal]);
+  }, [authModalMode, submitting, serverWake.active, closeAuthModal]);
+
+  const handleGoogleCredential = useCallback(
+    async (idToken: string) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      setFormError(null);
+      setFieldErrors({});
+      setSubmitting(true);
+      setGoogleSubmitting(true);
+      try {
+        const result = await loginWithGoogle(idToken);
+        if (!result.ok) {
+          setFormError(
+            result.error ||
+              'Unable to sign in with Google right now. Please try again or use email.'
+          );
+        }
+      } finally {
+        submittingRef.current = false;
+        setGoogleSubmitting(false);
+        setSubmitting(false);
+      }
+    },
+    [loginWithGoogle]
+  );
 
   if (!authModalMode) {
     return null;
@@ -80,7 +130,7 @@ export function AnibeatsAuthModal() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
 
     setFormError(null);
     const trimmedEmail = email.trim();
@@ -88,12 +138,6 @@ export function AnibeatsAuthModal() {
 
     if (isSignup) {
       const nextErrors: Record<string, string> = {};
-      if (trimmedUsername.length < 3 || trimmedUsername.length > 32) {
-        nextErrors.username = 'Username must be 3 to 32 characters.';
-      } else if (!USERNAME_PATTERN.test(trimmedUsername)) {
-        nextErrors.username = 'Use only letters, numbers, dots, hyphens, or underscores.';
-      }
-
       if (!trimmedEmail || trimmedEmail.length > 254 || !EMAIL_PATTERN.test(trimmedEmail)) {
         nextErrors.email = 'Enter a valid email address.';
       }
@@ -108,16 +152,27 @@ export function AnibeatsAuthModal() {
         nextErrors.confirmPassword = 'Passwords do not match.';
       }
 
+      if (trimmedUsername.length > 0) {
+        if (trimmedUsername.length < 3 || trimmedUsername.length > 32) {
+          nextErrors.username = 'Username must be 3 to 32 characters.';
+        } else if (!USERNAME_PATTERN.test(trimmedUsername)) {
+          nextErrors.username = 'Use only letters, numbers, dots, hyphens, or underscores.';
+        }
+      }
+
       if (Object.keys(nextErrors).length > 0) {
         setFieldErrors(nextErrors);
         return;
       }
 
+      const resolvedUsername =
+        trimmedUsername.length > 0 ? trimmedUsername : generateUsernameFromEmail(trimmedEmail);
+
       setFieldErrors({});
       setSubmitting(true);
       try {
         const result = await signup({
-          username: trimmedUsername,
+          username: resolvedUsername,
           email: trimmedEmail,
           password,
         });
@@ -158,7 +213,7 @@ export function AnibeatsAuthModal() {
       aria-modal="true"
       aria-labelledby="anibeats-auth-modal-title"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !submitting) {
+        if (event.target === event.currentTarget && (!submitting || serverWake.active)) {
           closeAuthModal();
         }
       }}
@@ -183,7 +238,7 @@ export function AnibeatsAuthModal() {
           <button
             type="button"
             onClick={closeAuthModal}
-            disabled={submitting}
+            disabled={submitting && !serverWake.active}
             aria-label="Close authentication modal"
             className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer disabled:opacity-40 transition-colors"
           >
@@ -240,6 +295,28 @@ export function AnibeatsAuthModal() {
             </div>
           )}
 
+          {submitting && serverWake.active && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-[#F5B041]/40 bg-[#F5B041]/10 px-3.5 py-2.5 text-xs text-[#F5B041]"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span className="font-medium">
+                Waking up server... retrying ({serverWake.secondsRemaining}s)
+              </span>
+            </div>
+          )}
+
+          {googleSubmitting && !serverWake.active && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-[#EA843D]/35 bg-[#EA843D]/10 px-3.5 py-2.5 text-xs text-[#F4F2EE]"
+            >
+              <Loader2 className="w-3.5 h-3.5 text-[#EA843D] animate-spin shrink-0" />
+              <span className="font-medium">Signing in with Google...</span>
+            </div>
+          )}
+
           {formError && (
             <div
               role="alert"
@@ -249,43 +326,14 @@ export function AnibeatsAuthModal() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
-            {isSignup && (
-              <div>
-                <label
-                  htmlFor="anibeats-auth-username"
-                  className="block font-data text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1.5"
-                >
-                  Username
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="anibeats-auth-username"
-                    type="text"
-                    name="username"
-                    autoComplete="username"
-                    value={username}
-                    maxLength={32}
-                    disabled={submitting}
-                    onChange={(e) => {
-                      setUsername(e.target.value);
-                      clearFieldError('username');
-                    }}
-                    placeholder="kai_beats"
-                    aria-invalid={Boolean(fieldErrors.username)}
-                    className={`w-full rounded-xl bg-[#0D0E14] border pl-9 pr-3 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
-                      fieldErrors.username
-                        ? 'border-red-500/60 focus:border-red-400'
-                        : 'border-white/12 focus:border-[#EA843D]'
-                    }`}
-                  />
-                </div>
-                {fieldErrors.username && (
-                  <p className="mt-1 text-[11px] text-red-300">{fieldErrors.username}</p>
-                )}
-              </div>
-            )}
+          <div>
+            <GoogleSignInButton
+              mode={authModalMode}
+              disabled={submitting}
+              onCredential={handleGoogleCredential}
+            />
+
+            <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
 
             <div>
               <label
@@ -408,26 +456,70 @@ export function AnibeatsAuthModal() {
               </div>
             )}
 
+            {isSignup && (
+              <div>
+                <label
+                  htmlFor="anibeats-auth-username"
+                  className="block font-data text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1.5"
+                >
+                  Username <span className="text-zinc-500 normal-case font-normal">(optional)</span>
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="anibeats-auth-username"
+                    type="text"
+                    name="username"
+                    autoComplete="username"
+                    value={username}
+                    maxLength={32}
+                    disabled={submitting}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      clearFieldError('username');
+                    }}
+                    placeholder="kai_beats"
+                    aria-invalid={Boolean(fieldErrors.username)}
+                    className={`w-full rounded-xl bg-[#0D0E14] border pl-9 pr-3 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                      fieldErrors.username
+                        ? 'border-red-500/60 focus:border-red-400'
+                        : 'border-white/12 focus:border-[#EA843D]'
+                    }`}
+                  />
+                </div>
+                {fieldErrors.username ? (
+                  <p className="mt-1 text-[11px] text-red-300">{fieldErrors.username}</p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Leave blank to generate from your email.
+                  </p>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
               className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#EA843D] to-[#FF6B1A] hover:brightness-110 text-[#08080A] font-bold text-sm py-2.5 px-4 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all"
             >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {submitting && !googleSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>
-                {submitting
-                  ? isSignup
-                    ? 'Creating account...'
-                    : 'Logging in...'
+                {submitting && !googleSubmitting
+                  ? serverWake.active
+                    ? 'Waking up server...'
+                    : isSignup
+                      ? 'Creating account...'
+                      : 'Logging in...'
                   : isSignup
                     ? 'Create Account'
                     : 'Login'}
               </span>
             </button>
-          </form>
+            </form>
+          </div>
 
           <p className="text-center text-[11px] text-zinc-500">
-            Your session stays in memory while this tab is open.
+            Your session is saved in this browser so you stay signed in after refreshing.
           </p>
         </div>
       </div>

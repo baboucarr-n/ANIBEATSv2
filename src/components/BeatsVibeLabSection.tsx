@@ -37,6 +37,7 @@ import {
   type VibeStyleBucketKey,
 } from '../types/vibeLab';
 import { STARTER_VIBE_TEMPLATES } from '../utils/vibeLabStorage';
+import { AddToPlaylistButton } from './library/AddToPlaylistButton';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 
 const BACKGROUND_PRESETS: Array<{
@@ -815,6 +816,18 @@ export function BeatsVibeLabSection({
                         target={{ kind: 'song', song }}
                         compact
                         onPlayCcTrack={onPlayCcTrack}
+                      />
+
+                      <AddToPlaylistButton
+                        song={{
+                          songTitle: song.title,
+                          artist: song.artist,
+                          coverUrl: song.cover_url,
+                          previewUrl: song.preview_url,
+                          fullUrl: song.audio_url,
+                        }}
+                        size="sm"
+                        variant="box"
                       />
 
                       <button

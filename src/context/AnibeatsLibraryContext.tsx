@@ -70,6 +70,9 @@ interface AnibeatsLibraryContextValue {
     songId: string
   ) => Promise<{ ok: true } | { ok: false; message: string }>;
   deletePlaylist: (id: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  playlistPickerSong: SongMetadataInput | null;
+  openAddToPlaylist: (song: SongMetadataInput) => void;
+  closeAddToPlaylist: () => void;
 
   // POPs
   pops: PopDto[];
@@ -88,8 +91,8 @@ interface AnibeatsLibraryContextValue {
   sendPop: (songTitle: string, artist: string) => Promise<SendPopResult>;
 }
 
-const LIKED_PAGE_SIZE = 20;
-const POPS_PAGE_SIZE = 20;
+const LIKED_PAGE_SIZE = 50;
+const POPS_PAGE_SIZE = 50;
 
 const AnibeatsLibraryContext = createContext<AnibeatsLibraryContextValue | null>(null);
 
@@ -115,6 +118,7 @@ export function AnibeatsLibraryProvider({ children }: { children: ReactNode }) {
   const [activePlaylist, setActivePlaylist] = useState<PlaylistDetailDto | null>(null);
   const [activePlaylistLoading, setActivePlaylistLoading] = useState(false);
   const [activePlaylistError, setActivePlaylistError] = useState<string | null>(null);
+  const [playlistPickerSong, setPlaylistPickerSong] = useState<SongMetadataInput | null>(null);
 
   // POPs state
   const [pops, setPops] = useState<PopDto[]>([]);
@@ -265,6 +269,7 @@ export function AnibeatsLibraryProvider({ children }: { children: ReactNode }) {
       setPlaylistsError(null);
       setActivePlaylist(null);
       setActivePlaylistError(null);
+      setPlaylistPickerSong(null);
       setPops([]);
       setPopsPage(0);
       setPopsTotalPages(0);
@@ -549,6 +554,31 @@ export function AnibeatsLibraryProvider({ children }: { children: ReactNode }) {
     [isAuthenticated, openLogin]
   );
 
+  const openAddToPlaylist = useCallback(
+    (song: SongMetadataInput) => {
+      if (!isAuthenticated) {
+        openLogin('Log in to add songs to a playlist.');
+        return;
+      }
+      if (!song.songTitle.trim() || !song.artist.trim()) return;
+      setPlaylistPickerSong({
+        songTitle: song.songTitle.trim(),
+        artist: song.artist.trim(),
+        coverUrl: toSafeHttpUrl(song.coverUrl) ?? null,
+        previewUrl: toSafeHttpUrl(song.previewUrl) ?? null,
+        fullUrl: toSafeHttpUrl(song.fullUrl) ?? null,
+      });
+      if (playlists.length === 0 && !playlistsLoading) {
+        void refreshPlaylists();
+      }
+    },
+    [isAuthenticated, openLogin, playlists.length, playlistsLoading, refreshPlaylists]
+  );
+
+  const closeAddToPlaylist = useCallback(() => {
+    setPlaylistPickerSong(null);
+  }, []);
+
   const isSongPopped = useCallback(
     (songTitle: string, artist: string) => {
       if (!isAuthenticated || !songTitle.trim() || !artist.trim()) return false;
@@ -626,6 +656,12 @@ export function AnibeatsLibraryProvider({ children }: { children: ReactNode }) {
             };
           }
           if (err.status === 429) {
+            if (err.isWakeUpError) {
+              return {
+                status: 'error',
+                message: 'Server is still waking up. Please try again in a moment.',
+              };
+            }
             const retrySec = err.retryAfterSeconds ?? 60;
             setPopCooldownUntilMs(Date.now() + retrySec * 1000);
             setPopCooldownSeconds(retrySec);
@@ -675,6 +711,9 @@ export function AnibeatsLibraryProvider({ children }: { children: ReactNode }) {
       addSongToPlaylist,
       removeSongFromPlaylist,
       deletePlaylist,
+      playlistPickerSong,
+      openAddToPlaylist,
+      closeAddToPlaylist,
       pops,
       popsPage,
       popsTotalPages,
@@ -716,6 +755,9 @@ export function AnibeatsLibraryProvider({ children }: { children: ReactNode }) {
       addSongToPlaylist,
       removeSongFromPlaylist,
       deletePlaylist,
+      playlistPickerSong,
+      openAddToPlaylist,
+      closeAddToPlaylist,
       pops,
       popsPage,
       popsTotalPages,

@@ -40,6 +40,7 @@ import type { JamendoTrack } from '../../types/jamendo';
 import type { SonicTrackItem, TrackPlayMode } from '../../types/sonicOrb';
 import { formatAudiobookTimestamp } from '../../utils/audiobookStorage';
 import { formatPodcastTimestamp } from '../../utils/podcastStorage';
+import { AddToPlaylistButton } from '../library/AddToPlaylistButton';
 import { OfflineDownloadButton } from '../OfflineDownloadButton';
 import { BeatsAudiobookPanel } from './BeatsAudiobookPanel';
 import { BeatsLyricsPanel } from './BeatsLyricsPanel';
@@ -504,16 +505,28 @@ export function BeatsBottomPlayerBar({
                         </p>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => onToggleFavorite(item.id)}
-                        aria-label={saved ? `Remove ${item.title} from favorites` : `Save ${item.title} to favorites`}
-                        className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                          saved ? 'text-[#EA843D]' : 'text-zinc-500 hover:text-white'
-                        }`}
-                      >
-                        <Heart className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`} />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <AddToPlaylistButton
+                          song={{
+                            songTitle: item.title,
+                            artist: item.artist,
+                            coverUrl: item.artworkUrl,
+                            previewUrl: item.previewUrl,
+                            fullUrl: item.mp3Url,
+                          }}
+                          size="xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onToggleFavorite(item.id)}
+                          aria-label={saved ? `Remove ${item.title} from favorites` : `Save ${item.title} to favorites`}
+                          className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                            saved ? 'text-[#EA843D]' : 'text-zinc-500 hover:text-white'
+                          }`}
+                        >
+                          <Heart className={`w-3.5 h-3.5 ${saved ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -699,19 +712,34 @@ export function BeatsBottomPlayerBar({
             </div>
 
             {hasTrack && !isPodcast && !isAudiobook && (
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(currentBarTrackId)}
-                aria-pressed={isFavorite}
-                aria-label={isFavorite ? 'Remove current track from liked songs' : 'Save current track to liked songs'}
-                className={`hidden md:inline-flex w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                  isFavorite
-                    ? 'text-[#EA843D]'
-                    : 'text-zinc-500 hover:text-white'
-                }`}
-              >
-                <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-              </button>
+              <div className="hidden md:inline-flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite(currentBarTrackId)}
+                  aria-pressed={isFavorite}
+                  aria-label={isFavorite ? 'Remove current track from liked songs' : 'Save current track to liked songs'}
+                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    isFavorite
+                      ? 'text-[#EA843D]'
+                      : 'text-zinc-500 hover:text-white'
+                  }`}
+                >
+                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                </button>
+                {shownTitle && shownArtist && (
+                  <AddToPlaylistButton
+                    song={{
+                      songTitle: shownTitle,
+                      artist: shownArtist,
+                      coverUrl: artworkSrc,
+                      previewUrl: snapshot.previewUrl,
+                      fullUrl: snapshot.mp3Url,
+                    }}
+                    size="xs"
+                    className="rounded-full"
+                  />
+                )}
+              </div>
             )}
 
             {/* Mobile-only compact transport (Cover + Title + Heart + Lyrics + Play + Next + Queue fit cleanly on 375px within 72px height) */}

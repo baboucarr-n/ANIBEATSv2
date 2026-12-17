@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Disc3, Film, Flame, Headphones, Pause, Play, Search, X } from 'lucide-react';
+import { Disc3, Film, Flame, Headphones, Heart, Pause, Play, Search, X } from 'lucide-react';
 import {
   MODERN_RNB_ARTISTS,
   MODERN_RNB_COPY,
@@ -14,8 +14,10 @@ import {
 import type { TrackPlayMode } from '../types/sonicOrb';
 import type { ListenBrainzInsightsPayload } from '../types/beatsLive';
 import { formatWeeklyListens, getArtistWeeklyStats } from '../utils/listenBrainzHelpers';
+import { useAnibeatsLibrary } from '../context/AnibeatsLibraryContext';
 import { parseSpotifyUrl } from '../utils/spotify';
 import type { CuratedTrackPopInput } from './ElsewhereRoomSubsection';
+import { AddToPlaylistButton } from './library/AddToPlaylistButton';
 
 const STUDIO_HERO_ART = '/src/assets/images/modern_rnb_hero_studio_1795517065659.jpg';
 const VINYL_STILL_ART = '/src/assets/images/modern_rnb_vinyl_mood_1795517065907.jpg';
@@ -51,6 +53,7 @@ export function ModernRnbSubsection({
   onPlayTrackInMode,
   onPopTrack,
 }: ModernRnbSubsectionProps) {
+  const { isSongLiked, toggleLikeSong } = useAnibeatsLibrary();
   const [selectedDirection, setSelectedDirection] = useState<'all' | ModernRnbDirection>('all');
   const [voiceFilter, setVoiceFilter] = useState<'all' | ArtistVoiceTier>('all');
   const [artistQuery, setArtistQuery] = useState('');
@@ -789,6 +792,43 @@ export function ModernRnbSubsection({
                                   <span className="font-data tabular-nums">{popCount}</span>
                                 </button>
                               )}
+                              <AddToPlaylistButton
+                                song={{
+                                  songTitle: track.title,
+                                  artist: track.artist,
+                                  previewUrl: track.previewUrl,
+                                  fullUrl: track.mp3Url,
+                                }}
+                                size="xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void toggleLikeSong({
+                                    songTitle: track.title,
+                                    artist: track.artist,
+                                    previewUrl: track.previewUrl,
+                                    fullUrl: track.mp3Url,
+                                  })
+                                }
+                                aria-pressed={isSongLiked(track.title, track.artist)}
+                                aria-label={
+                                  isSongLiked(track.title, track.artist)
+                                    ? `Remove ${track.title} from liked songs`
+                                    : `Like ${track.title}`
+                                }
+                                className={`w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                  isSongLiked(track.title, track.artist)
+                                    ? 'bg-[#EA843D]/15 text-[#EA843D]'
+                                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-3.5 h-3.5 ${
+                                    isSongLiked(track.title, track.artist) ? 'fill-current' : ''
+                                  }`}
+                                />
+                              </button>
                             </div>
                           </div>
                         );

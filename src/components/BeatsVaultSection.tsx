@@ -5,11 +5,13 @@ import {
   Download,
   Flame,
   Heart,
+  ListMusic,
   ListPlus,
   MoreHorizontal,
   Pause,
   Play,
 } from 'lucide-react';
+import { useAnibeatsLibrary } from '../context/AnibeatsLibraryContext';
 import type { LiveBeatsSong } from '../types/beatsLive';
 import type {
   VaultCategorySummary,
@@ -397,6 +399,7 @@ export function BeatsVaultPlaylistView({
   onToggleFavorite,
   onPopTrack,
 }: BeatsVaultPlaylistViewProps) {
+  const { openAddToPlaylist } = useAnibeatsLibrary();
   const [openMenuTrackId, setOpenMenuTrackId] = useState<string | null>(null);
   const [copiedTrackId, setCopiedTrackId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(12);
@@ -734,6 +737,24 @@ export function BeatsVaultPlaylistView({
                         >
                           <ListPlus className="w-3.5 h-3.5 text-[#EA843D]" />
                           <span>Play Next</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openAddToPlaylist({
+                              songTitle: track.title,
+                              artist: track.artist,
+                              coverUrl: track.cover_url,
+                              previewUrl: track.preview_url,
+                              fullUrl: track.audio_url,
+                            });
+                            setOpenMenuTrackId(null);
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.08] text-left cursor-pointer"
+                        >
+                          <ListMusic className="w-3.5 h-3.5 text-[#EA843D]" />
+                          <span>Add to Playlist</span>
                         </button>
 
                         <button

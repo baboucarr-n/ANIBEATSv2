@@ -4,6 +4,7 @@ import type { LiveBeatsSong } from '../types/beatsLive';
 import { toThumbnailCoverUrl } from '../utils/beatsClientCache';
 import { getSongPlaybackBadge } from '../utils/browserMusicApi';
 import type { CuratedTrackPopInput } from './ElsewhereRoomSubsection';
+import { AddToPlaylistButton } from './library/AddToPlaylistButton';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 
 function formatTrackDurationSec(durationSec?: number): string {
@@ -189,6 +190,18 @@ export function CatalogTrackRowsList({
                 <OfflineDownloadButton
                   target={{ kind: 'song', song: track }}
                   compact
+                />
+
+                <AddToPlaylistButton
+                  song={{
+                    songTitle: track.title,
+                    artist: track.artist,
+                    coverUrl: track.cover_url,
+                    previewUrl: track.preview_url,
+                    fullUrl: track.audio_url,
+                  }}
+                  size="sm"
+                  icon="listMusic"
                 />
 
                 <button
