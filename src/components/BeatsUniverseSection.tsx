@@ -6,9 +6,9 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  Camera,
   ChevronLeft,
   ChevronRight,
-  Crown,
   Disc,
   Disc3,
   ExternalLink,
@@ -85,7 +85,9 @@ import { MyPlaylistsSection } from './library/MyPlaylistsSection';
 import { PopsFeedSection } from './library/PopsFeedSection';
 import { useAnibeatsAuth } from '../context/AnibeatsAuthContext';
 import { useAnibeatsLibrary } from '../context/AnibeatsLibraryContext';
-import { normalizeSongKey, toSafeHttpUrl } from '../services/anibeatsBackendApi';
+import { AvatarPickerModal } from './auth/AvatarPickerModal';
+import { UserAvatar } from './auth/UserAvatar';
+import { formatUserHandle, normalizeSongKey, toSafeAvatarUrl, toSafeHttpUrl } from '../services/anibeatsBackendApi';
 import type { PopDto, SongMetadataInput } from '../types/anibeatsBackend';
 import {
   DEFAULT_VIBE_LEARNED_WEIGHTS,
@@ -649,6 +651,8 @@ export function BeatsUniverseSection() {
   const [mobileLiveOpen, setMobileLiveOpen] = useState(false);
   const [sonicOrbModalOpen, setSonicOrbModalOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [podcastPanelOpen, setPodcastPanelOpen] = useState(false);
@@ -5040,43 +5044,82 @@ export function BeatsUniverseSection() {
                   type="button"
                   onClick={() => setProfileMenuOpen((prev) => !prev)}
                   aria-expanded={profileMenuOpen}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0E14] border border-white/10 hover:border-[#EA843D]/45 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-2 min-h-[36px] pl-1.5 pr-3 py-1 rounded-xl bg-[#0D0E14] border border-white/10 hover:border-[#EA843D]/45 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
-                  {activeUserProfile?.rank.tier === 'music_legend' ? (
-                    <Crown className="w-3.5 h-3.5 text-[#F5B041]" aria-hidden="true" />
-                  ) : (
-                    <User className="w-3.5 h-3.5 text-[#EA843D]" aria-hidden="true" />
-                  )}
+                  <UserAvatar
+                    user={auth.user}
+                    size="xs"
+                    isLegend={activeUserProfile?.rank.tier === 'music_legend'}
+                  />
                   <span
-                    title={auth.user.email}
-                    className={`max-w-[150px] sm:max-w-[210px] truncate ${
+                    title={formatUserHandle(auth.user)}
+                    className={`max-w-[130px] sm:max-w-[180px] truncate ${
                       activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : ''
                     }`}
                   >
-                    {auth.user.email}
+                    {formatUserHandle(auth.user)}
                   </span>
                 </button>
 
                 {profileMenuOpen && (
                   <div className="absolute right-0 top-11 w-64 rounded-2xl bg-[#0A0C12] border border-white/10 p-3 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.92)] z-50 space-y-1">
-                    <div className="px-2 pb-2 mb-1 border-b border-white/[0.08]">
-                      <p
-                        title={auth.user.email}
-                        className={`text-sm font-bold truncate ${
-                          activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : 'text-white'
-                        }`}
+                    <div className="flex items-center gap-2.5 px-1.5 pb-2.5 mb-1 border-b border-white/[0.08]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          setAvatarPickerOpen(true);
+                          avatarFileInputRef.current?.click();
+                        }}
+                        title="Change profile picture"
+                        aria-label="Change profile picture"
+                        className="group relative rounded-full shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#EA843D]"
                       >
-                        {auth.user.email}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 truncate">
-                        @{auth.user.username}
-                      </p>
-                      <p className="font-data text-[11px] text-zinc-400 tabular-nums mt-0.5">
-                        {activeUserProfile
-                          ? `${activeUserProfile.rank.title} · ${activeUserProfile.points} pts`
-                          : 'Listener Profile'}
-                      </p>
+                        <UserAvatar
+                          user={auth.user}
+                          size="md"
+                          isLegend={activeUserProfile?.rank.tier === 'music_legend'}
+                        />
+                        <span className="absolute inset-0 rounded-full bg-black/55 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 flex items-center justify-center transition-opacity">
+                          <Camera className="w-3.5 h-3.5 text-white" />
+                        </span>
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          title={formatUserHandle(auth.user)}
+                          className={`text-sm font-bold truncate ${
+                            activeUserProfile?.rank.isGoldName ? 'text-[#F5B041]' : 'text-white'
+                          }`}
+                        >
+                          {formatUserHandle(auth.user)}
+                        </p>
+                        <p
+                          title={auth.user.email}
+                          className="text-[11px] text-zinc-400 truncate"
+                        >
+                          {auth.user.email}
+                        </p>
+                        <p className="font-data text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
+                          {activeUserProfile
+                            ? `${activeUserProfile.rank.title} · ${activeUserProfile.points} pts`
+                            : 'Listener Profile'}
+                        </p>
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setAvatarPickerOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-zinc-200 hover:bg-white/[0.05] cursor-pointer text-left"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#EA843D]" />
+                      <span>
+                        {toSafeAvatarUrl(auth.user.avatarUrl) ? 'Change Profile Picture' : 'Add Profile Picture'}
+                      </span>
+                    </button>
 
                     <button
                       type="button"
@@ -8507,6 +8550,15 @@ export function BeatsUniverseSection() {
             </div>
           )}
         </div>
+      )}
+
+      {auth.isAuthenticated && auth.user && (
+        <AvatarPickerModal
+          open={avatarPickerOpen}
+          onClose={() => setAvatarPickerOpen(false)}
+          fileInputRef={avatarFileInputRef}
+          isLegend={activeUserProfile?.rank.tier === 'music_legend'}
+        />
       )}
     </section>
   );

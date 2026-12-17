@@ -169,6 +169,8 @@ export function GoogleSignInButton({
               const token = typeof response?.credential === 'string' ? response.credential.trim() : '';
               if (token) {
                 onCredentialRef.current(token);
+              } else {
+                console.warn('[ANIBEATS Auth] Google Sign-In returned an empty credential.');
               }
             },
           });
@@ -195,12 +197,18 @@ export function GoogleSignInButton({
           } else {
             setStatus('hidden');
           }
-        } catch {
+        } catch (err) {
+          console.warn('[ANIBEATS Auth] Failed to render Google Sign-In button:', {
+            message: err instanceof Error ? err.message : 'Unknown error',
+          });
           setStatus('hidden');
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
+          console.warn('[ANIBEATS Auth] Google Identity Services unavailable:', {
+            message: err instanceof Error ? err.message : 'Unknown error',
+          });
           setStatus('hidden');
         }
       });
@@ -220,7 +228,7 @@ export function GoogleSignInButton({
       ref={wrapperRef}
       className={
         status === 'ready'
-          ? 'w-full mb-3.5 space-y-3.5'
+          ? 'w-full mb-2.5 space-y-2'
           : 'w-full h-0 overflow-hidden opacity-0 pointer-events-none'
       }
       aria-hidden={status !== 'ready'}

@@ -41,6 +41,7 @@ export const IS_BACKEND_CONFIGURED = BACKEND_API_URL.length > 0;
 
 export class BackendApiError extends Error {
   readonly status: number;
+  readonly error?: string;
   readonly fieldErrors?: Record<string, string>;
   readonly retryAfterSeconds?: number;
   readonly isNetworkError: boolean;
@@ -50,6 +51,7 @@ export class BackendApiError extends Error {
     status: number,
     message: string,
     options?: {
+      error?: string;
       fieldErrors?: Record<string, string>;
       retryAfterSeconds?: number;
       isNetworkError?: boolean;
@@ -59,6 +61,7 @@ export class BackendApiError extends Error {
     super(message);
     this.name = 'BackendApiError';
     this.status = status;
+    this.error = options?.error;
     this.fieldErrors = options?.fieldErrors;
     this.retryAfterSeconds = options?.retryAfterSeconds;
     this.isNetworkError = Boolean(options?.isNetworkError);
@@ -255,6 +258,57 @@ export function toSafeHttpUrl(value: string | null | undefined): string | undefi
   }
 }
 
+const MAX_AVATAR_DATA_URL_LENGTH = 360_000;
+const SAFE_AVATAR_DATA_URL_PATTERN = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+export function toSafeAvatarUrl(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || /[\s\u0000-\u001F\u007F]/.test(trimmed)) {
+    return undefined;
+  }
+  if (trimmed.length <= MAX_AVATAR_DATA_URL_LENGTH && SAFE_AVATAR_DATA_URL_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.length <= 2048) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' && parsed.host && !parsed.username && !parsed.password) {
+        return trimmed;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+export function formatUserHandle(
+  user: Pick<BackendUser, 'username' | 'email' | 'displayName'>
+): string {
+  const rawUsername =
+    typeof user.username === 'string' ? user.username.trim().replace(/^@+/, '') : '';
+  if (rawUsername) {
+    return `@${rawUsername}`;
+  }
+  const rawDisplay =
+    typeof user.displayName === 'string' ? user.displayName.trim().replace(/^@+/, '') : '';
+  if (rawDisplay) {
+    return rawDisplay;
+  }
+  const rawEmail = typeof user.email === 'string' ? user.email.trim() : '';
+  const localPart = rawEmail.split('@')[0]?.trim() || 'listener';
+  return `@${localPart}`;
+}
+
+export function getUserInitial(
+  user: Pick<BackendUser, 'username' | 'email' | 'displayName'>
+): string {
+  const handle = formatUserHandle(user).replace(/^@+/, '').trim();
+  const first = handle.charAt(0);
+  return first ? first.toUpperCase() : 'A';
+}
+
 export function normalizeSongKey(songTitle: string, artist: string): string {
   const cleanTitle = songTitle
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
@@ -316,8 +370,12 @@ function buildApiError(res: Response, payload: ApiErrorDto | null): BackendApiEr
     payload?.fieldErrors && typeof payload.fieldErrors === 'object'
       ? payload.fieldErrors
       : undefined;
+  const error =
+    payload && typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error.trim()
+      : undefined;
 
-  return new BackendApiError(res.status, message, { fieldErrors, retryAfterSeconds });
+  return new BackendApiError(res.status, message, { error, fieldErrors, retryAfterSeconds });
 }
 
 function requireBaseUrl(): string {
@@ -388,7 +446,7 @@ export async function refreshSessionSingleFlight(): Promise<RefreshResult> {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   auth?: boolean;
   allowRefresh?: boolean;
@@ -584,6 +642,25 @@ export const anibeatsBackendApi = {
       method: 'GET',
       auth: true,
       notifyOnSessionExpired: !options?.silentOnExpired,
+    });
+  },
+
+  updateAvatar(avatarUrl: string): Promise<BackendUser> {
+    const trimmed = avatarUrl.trim();
+    if (!trimmed || trimmed.length > MAX_AVATAR_DATA_URL_LENGTH || !SAFE_AVATAR_DATA_URL_PATTERN.test(trimmed)) {
+      throw new BackendApiError(400, 'Please choose a valid JPEG, PNG, or WebP image.');
+    }
+    return request<BackendUser>('/api/users/me/avatar', {
+      method: 'PUT',
+      auth: true,
+      body: { avatarUrl: trimmed },
+    });
+  },
+
+  removeAvatar(): Promise<BackendUser> {
+    return request<BackendUser>('/api/users/me/avatar', {
+      method: 'DELETE',
+      auth: true,
     });
   },
 

@@ -101,7 +101,7 @@ export function AnibeatsAuthModal() {
         if (!result.ok) {
           setFormError(
             result.error ||
-              'Unable to sign in with Google right now. Please try again or use email.'
+              'Google sign-in failed. Please try again or use email.'
           );
         }
       } finally {
@@ -208,7 +208,7 @@ export function AnibeatsAuthModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-sm px-4 py-6"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="anibeats-auth-modal-title"
@@ -218,18 +218,18 @@ export function AnibeatsAuthModal() {
         }
       }}
     >
-      <div className="w-full max-w-md rounded-2xl border border-white/12 bg-[#0A0B0F] text-[#F4F2EE] shadow-[0_28px_80px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-2xl border border-white/12 bg-[#0A0B0F] text-[#F4F2EE] shadow-[0_28px_80px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 bg-[#070709] border-b border-white/10 px-6 py-5">
+        <div className="flex items-start justify-between gap-3 bg-[#070709] border-b border-white/10 px-4 sm:px-5 py-2.5 sm:py-3 shrink-0">
           <div>
             <p className="inline-flex items-center gap-1.5 font-data text-[10px] font-bold uppercase tracking-[0.18em] text-[#EA843D]">
               <Sparkles className="w-3 h-3" />
               ANIBEATS Account
             </p>
-            <h2 id="anibeats-auth-modal-title" className="mt-1 text-xl font-bold tracking-tight text-white">
+            <h2 id="anibeats-auth-modal-title" className="mt-0.5 text-base sm:text-lg font-bold tracking-tight text-white">
               {isSignup ? 'Create your account' : 'Log in to ANIBEATS'}
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
+            <p className="text-[11px] text-zinc-400">
               {isSignup
                 ? 'Save liked tracks, build playlists, and drop live POPs.'
                 : 'Access your liked songs, playlists, and live POPs.'}
@@ -240,13 +240,13 @@ export function AnibeatsAuthModal() {
             onClick={closeAuthModal}
             disabled={submitting && !serverWake.active}
             aria-label="Close authentication modal"
-            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer disabled:opacity-40 transition-colors"
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer disabled:opacity-40 transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-6 py-5 space-y-4">
+        <div className="px-4 sm:px-5 py-2.5 sm:py-3 space-y-2.5 overflow-y-auto min-h-0 flex-1">
           {/* Mode toggle */}
           <div
             className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#050507] border border-white/10"
@@ -259,7 +259,7 @@ export function AnibeatsAuthModal() {
               aria-selected={!isSignup}
               disabled={submitting}
               onClick={() => openLogin(authModalNotice ?? undefined)}
-              className={`py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 !isSignup
                   ? 'bg-[#EA843D] text-[#08080A] font-bold'
                   : 'text-zinc-400 hover:text-white'
@@ -273,7 +273,7 @@ export function AnibeatsAuthModal() {
               aria-selected={isSignup}
               disabled={submitting}
               onClick={() => openSignup(authModalNotice ?? undefined)}
-              className={`py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 isSignup
                   ? 'bg-[#EA843D] text-[#08080A] font-bold'
                   : 'text-zinc-400 hover:text-white'
@@ -320,7 +320,7 @@ export function AnibeatsAuthModal() {
           {formError && (
             <div
               role="alert"
-              className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200"
+              className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200"
             >
               {formError}
             </div>
@@ -333,17 +333,17 @@ export function AnibeatsAuthModal() {
               onCredential={handleGoogleCredential}
             />
 
-            <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+            <form onSubmit={handleSubmit} className="space-y-2" noValidate>
 
             <div>
               <label
                 htmlFor="anibeats-auth-email"
-                className="block font-data text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1.5"
+                className="block font-data text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1"
               >
                 Email
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Mail className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="anibeats-auth-email"
                   type="email"
@@ -358,7 +358,7 @@ export function AnibeatsAuthModal() {
                   }}
                   placeholder="you@example.com"
                   aria-invalid={Boolean(fieldErrors.email)}
-                  className={`w-full rounded-xl bg-[#0D0E14] border pl-9 pr-3 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                  className={`w-full rounded-xl bg-[#0D0E14] border pl-8.5 pr-3 py-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
                     fieldErrors.email
                       ? 'border-red-500/60 focus:border-red-400'
                       : 'border-white/12 focus:border-[#EA843D]'
@@ -366,19 +366,19 @@ export function AnibeatsAuthModal() {
                 />
               </div>
               {fieldErrors.email && (
-                <p className="mt-1 text-[11px] text-red-300">{fieldErrors.email}</p>
+                <p className="mt-0.5 text-[11px] text-red-300">{fieldErrors.email}</p>
               )}
             </div>
 
             <div>
               <label
                 htmlFor="anibeats-auth-password"
-                className="block font-data text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1.5"
+                className="block font-data text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1"
               >
                 Password
               </label>
               <div className="relative">
-                <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Lock className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="anibeats-auth-password"
                   type={showPassword ? 'text' : 'password'}
@@ -392,7 +392,7 @@ export function AnibeatsAuthModal() {
                   }}
                   placeholder={isSignup ? 'At least 8 characters' : 'Enter your password'}
                   aria-invalid={Boolean(fieldErrors.password)}
-                  className={`w-full rounded-xl bg-[#0D0E14] border pl-9 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                  className={`w-full rounded-xl bg-[#0D0E14] border pl-8.5 pr-9 py-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
                     fieldErrors.password
                       ? 'border-red-500/60 focus:border-red-400'
                       : 'border-white/12 focus:border-[#EA843D]'
@@ -402,13 +402,13 @@ export function AnibeatsAuthModal() {
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition-colors"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition-colors"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
               {fieldErrors.password && (
-                <p className="mt-1 text-[11px] text-red-300">{fieldErrors.password}</p>
+                <p className="mt-0.5 text-[11px] text-red-300">{fieldErrors.password}</p>
               )}
             </div>
 
@@ -416,12 +416,12 @@ export function AnibeatsAuthModal() {
               <div>
                 <label
                   htmlFor="anibeats-auth-confirm-password"
-                  className="block font-data text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1.5"
+                  className="block font-data text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1"
                 >
                   Confirm Password
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="anibeats-auth-confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
@@ -435,7 +435,7 @@ export function AnibeatsAuthModal() {
                     }}
                     placeholder="Re-enter your password"
                     aria-invalid={Boolean(fieldErrors.confirmPassword)}
-                    className={`w-full rounded-xl bg-[#0D0E14] border pl-9 pr-10 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                    className={`w-full rounded-xl bg-[#0D0E14] border pl-8.5 pr-9 py-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
                       fieldErrors.confirmPassword
                         ? 'border-red-500/60 focus:border-red-400'
                         : 'border-white/12 focus:border-[#EA843D]'
@@ -445,13 +445,13 @@ export function AnibeatsAuthModal() {
                     type="button"
                     onClick={() => setShowConfirmPassword((prev) => !prev)}
                     aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition-colors"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition-colors"
                   >
-                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
                 </div>
                 {fieldErrors.confirmPassword && (
-                  <p className="mt-1 text-[11px] text-red-300">{fieldErrors.confirmPassword}</p>
+                  <p className="mt-0.5 text-[11px] text-red-300">{fieldErrors.confirmPassword}</p>
                 )}
               </div>
             )}
@@ -460,12 +460,12 @@ export function AnibeatsAuthModal() {
               <div>
                 <label
                   htmlFor="anibeats-auth-username"
-                  className="block font-data text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1.5"
+                  className="block font-data text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-300 mb-1"
                 >
                   Username <span className="text-zinc-500 normal-case font-normal">(optional)</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <User className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="anibeats-auth-username"
                     type="text"
@@ -478,21 +478,17 @@ export function AnibeatsAuthModal() {
                       setUsername(e.target.value);
                       clearFieldError('username');
                     }}
-                    placeholder="kai_beats"
+                    placeholder="kai_beats (auto if blank)"
                     aria-invalid={Boolean(fieldErrors.username)}
-                    className={`w-full rounded-xl bg-[#0D0E14] border pl-9 pr-3 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                    className={`w-full rounded-xl bg-[#0D0E14] border pl-8.5 pr-3 py-1.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none transition-colors ${
                       fieldErrors.username
                         ? 'border-red-500/60 focus:border-red-400'
                         : 'border-white/12 focus:border-[#EA843D]'
                     }`}
                   />
                 </div>
-                {fieldErrors.username ? (
-                  <p className="mt-1 text-[11px] text-red-300">{fieldErrors.username}</p>
-                ) : (
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    Leave blank to generate from your email.
-                  </p>
+                {fieldErrors.username && (
+                  <p className="mt-0.5 text-[11px] text-red-300">{fieldErrors.username}</p>
                 )}
               </div>
             )}
@@ -500,7 +496,7 @@ export function AnibeatsAuthModal() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#EA843D] to-[#FF6B1A] hover:brightness-110 text-[#08080A] font-bold text-sm py-2.5 px-4 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all"
+              className="w-full mt-1 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#EA843D] to-[#FF6B1A] hover:brightness-110 text-[#08080A] font-bold text-sm py-2 px-4 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all"
             >
               {submitting && !googleSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>
@@ -518,8 +514,8 @@ export function AnibeatsAuthModal() {
             </form>
           </div>
 
-          <p className="text-center text-[11px] text-zinc-500">
-            Your session is saved in this browser so you stay signed in after refreshing.
+          <p className="text-center text-[10px] text-zinc-500 leading-tight">
+            Your session stays saved in this browser after refreshing.
           </p>
         </div>
       </div>

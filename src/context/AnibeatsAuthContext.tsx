@@ -46,6 +46,8 @@ interface AnibeatsAuthContextValue {
   login: (payload: LoginPayload) => Promise<AuthActionResult>;
   loginWithGoogle: (idToken: string) => Promise<AuthActionResult>;
   signup: (payload: SignupPayload) => Promise<AuthActionResult>;
+  updateAvatar: (avatarUrl: string) => Promise<AuthActionResult>;
+  removeAvatar: () => Promise<AuthActionResult>;
   logout: () => Promise<void>;
 }
 
@@ -201,8 +203,21 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       return { ok: true };
     } catch (err) {
       if (err instanceof BackendApiError) {
+        // Log non-secret backend error metadata for debugging; never log tokens or Client IDs.
+        console.error('[ANIBEATS Auth] Google sign-in failed:', {
+          status: err.status,
+          error: err.error,
+          message: err.message,
+          fieldErrors: err.fieldErrors,
+        });
         if (err.isWakeUpError || err.status === 429) {
           return { ok: false, error: 'Server is still waking up. Please try again in a moment.' };
+        }
+        if (err.status === 503 && /not configured/i.test(err.message)) {
+          return {
+            ok: false,
+            error: 'Google sign-in is currently unavailable. Please use email login.',
+          };
         }
         if (err.isNetworkError || err.status >= 500) {
           setBackendUnavailable(true);
@@ -211,10 +226,15 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
             error: 'Server is currently unreachable. You can keep listening in guest mode.',
           };
         }
+      } else {
+        console.error('[ANIBEATS Auth] Google sign-in failed unexpectedly:', {
+          name: err instanceof Error ? err.name : 'UnknownError',
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
       return {
         ok: false,
-        error: 'Unable to sign in with Google right now. Please try again or use email.',
+        error: 'Google sign-in failed. Please try again or use email.',
       };
     }
   }, []);
@@ -259,6 +279,48 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateAvatar = useCallback(async (avatarUrl: string): Promise<AuthActionResult> => {
+    try {
+      const updated = await anibeatsBackendApi.updateAvatar(avatarUrl);
+      setBackendUnavailable(false);
+      setUser(updated);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof BackendApiError) {
+        if (err.isWakeUpError || err.status === 429) {
+          return { ok: false, error: 'Server is still waking up. Please try again in a moment.' };
+        }
+        if (err.isNetworkError || err.status >= 500) {
+          setBackendUnavailable(true);
+          return { ok: false, error: 'Server is unreachable right now. Please try again later.' };
+        }
+        return { ok: false, error: err.message || 'Could not save profile picture.' };
+      }
+      return { ok: false, error: 'Could not save profile picture. Please try again.' };
+    }
+  }, []);
+
+  const removeAvatar = useCallback(async (): Promise<AuthActionResult> => {
+    try {
+      const updated = await anibeatsBackendApi.removeAvatar();
+      setBackendUnavailable(false);
+      setUser(updated);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof BackendApiError) {
+        if (err.isWakeUpError || err.status === 429) {
+          return { ok: false, error: 'Server is still waking up. Please try again in a moment.' };
+        }
+        if (err.isNetworkError || err.status >= 500) {
+          setBackendUnavailable(true);
+          return { ok: false, error: 'Server is unreachable right now. Please try again later.' };
+        }
+        return { ok: false, error: err.message || 'Could not remove profile picture.' };
+      }
+      return { ok: false, error: 'Could not remove profile picture. Please try again.' };
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     setUser(null);
     await anibeatsBackendApi.logout();
@@ -281,6 +343,8 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithGoogle,
       signup,
+      updateAvatar,
+      removeAvatar,
       logout,
     }),
     [
@@ -297,6 +361,8 @@ export function AnibeatsAuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithGoogle,
       signup,
+      updateAvatar,
+      removeAvatar,
       logout,
     ]
   );

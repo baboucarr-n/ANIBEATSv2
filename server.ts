@@ -6127,6 +6127,10 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    app.get('/sw.js', (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    });
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

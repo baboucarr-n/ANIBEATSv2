@@ -47,6 +47,12 @@ public class User {
     @Column(name = "enabled", nullable = false)
     private boolean enabled = true;
 
+    @Column(name = "avatar_url", columnDefinition = "TEXT")
+    private String avatarUrl;
+
+    @Column(name = "avatar_custom", nullable = false)
+    private boolean avatarCustom = false;
+
     protected User() {
         // Required by JPA
     }
@@ -110,6 +116,22 @@ public class User {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public String getAvatarUrl() {
+        return avatarUrl;
+    }
+
+    public void setAvatarUrl(String avatarUrl) {
+        this.avatarUrl = avatarUrl;
+    }
+
+    public boolean isAvatarCustom() {
+        return avatarCustom;
+    }
+
+    public void setAvatarCustom(boolean avatarCustom) {
+        this.avatarCustom = avatarCustom;
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.anibeats.backend.service;
 
 import com.anibeats.backend.config.JwtProperties;
 import com.anibeats.backend.dto.AuthResponse;
+import com.anibeats.backend.dto.GoogleLoginRequest;
 import com.anibeats.backend.dto.LoginRequest;
 import com.anibeats.backend.dto.LogoutRequest;
 import com.anibeats.backend.dto.MessageResponse;
@@ -16,8 +17,11 @@ import com.anibeats.backend.exception.ConflictException;
 import com.anibeats.backend.exception.UnauthorizedException;
 import com.anibeats.backend.repository.RefreshTokenRepository;
 import com.anibeats.backend.repository.UserRepository;
+import com.anibeats.backend.security.GoogleTokenClaims;
+import com.anibeats.backend.security.GoogleTokenVerifier;
 import com.anibeats.backend.security.JwtService;
 import com.anibeats.backend.security.TokenHashService;
+import com.anibeats.backend.validation.AvatarValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -26,7 +30,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -45,6 +51,8 @@ public class AuthService {
     private final JwtService jwtService;
     private final TokenHashService tokenHashService;
     private final JwtProperties jwtProperties;
+    private final GoogleTokenVerifier googleTokenVerifier;
+    private final SecureRandom secureRandom = new SecureRandom();
     private final String dummyPasswordHash;
 
     public AuthService(
@@ -53,7 +61,8 @@ public class AuthService {
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             TokenHashService tokenHashService,
-            JwtProperties jwtProperties
+            JwtProperties jwtProperties,
+            GoogleTokenVerifier googleTokenVerifier
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -61,6 +70,7 @@ public class AuthService {
         this.jwtService = jwtService;
         this.tokenHashService = tokenHashService;
         this.jwtProperties = jwtProperties;
+        this.googleTokenVerifier = googleTokenVerifier;
         // Pre-computed BCrypt hash used on unknown-email logins to reduce timing differences.
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
@@ -115,6 +125,45 @@ public class AuthService {
         }
 
         return issueTokens(user);
+    }
+
+    @Transactional
+    public AuthResponse loginWithGoogle(GoogleLoginRequest request) {
+        GoogleTokenClaims claims = googleTokenVerifier.verify(request.idToken());
+        String normalizedEmail = claims.email().trim().toLowerCase(Locale.ROOT);
+        String googlePicture = AvatarValidator.sanitizeGooglePictureUrl(claims.picture());
+
+        User user = userRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+        if (user != null) {
+            if (!user.isEnabled()) {
+                throw new UnauthorizedException("This account cannot be used to sign in");
+            }
+            // Use Google's picture only as a default until the user uploads or removes their own.
+            if (!user.isAvatarCustom() && googlePicture != null && !googlePicture.equals(user.getAvatarUrl())) {
+                user.setAvatarUrl(googlePicture);
+                user = userRepository.saveAndFlush(user);
+            }
+            return issueTokens(user);
+        }
+
+        String username = generateUniqueUsername(claims.name(), normalizedEmail);
+        byte[] randomSecret = new byte[32];
+        secureRandom.nextBytes(randomSecret);
+        // Unreachable random BCrypt hash keeps password_hash non-null without enabling password guessing.
+        String unreachablePasswordHash = passwordEncoder.encode(
+                Base64.getUrlEncoder().withoutPadding().encodeToString(randomSecret)
+        );
+
+        User created = new User(username, normalizedEmail, unreachablePasswordHash, Role.USER, true);
+        created.setAvatarUrl(googlePicture);
+        created.setAvatarCustom(false);
+
+        try {
+            User saved = userRepository.saveAndFlush(created);
+            return issueTokens(saved);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ConflictException("Could not complete Google sign-in. Please try again");
+        }
     }
 
     @Transactional(noRollbackFor = UnauthorizedException.class)
@@ -191,5 +240,40 @@ public class AuthService {
                 jwtService.getAccessTokenExpirationSeconds(),
                 UserResponse.from(user)
         );
+    }
+
+    private String generateUniqueUsername(String displayName, String normalizedEmail) {
+        String base = sanitizeUsernameBase(displayName);
+        if (base.length() < 3) {
+            int atIndex = normalizedEmail.indexOf('@');
+            String localPart = atIndex > 0 ? normalizedEmail.substring(0, atIndex) : normalizedEmail;
+            base = sanitizeUsernameBase(localPart);
+        }
+        if (base.length() >= 3) {
+            String direct = base.length() > 32 ? base.substring(0, 32) : base;
+            if (!userRepository.existsByUsernameIgnoreCase(direct)) {
+                return direct;
+            }
+        }
+        String prefix = base.isEmpty() ? "listener" : (base.length() > 27 ? base.substring(0, 27) : base);
+        for (int attempt = 0; attempt < 10; attempt++) {
+            int suffix = 1000 + secureRandom.nextInt(9000);
+            String candidate = prefix + "_" + suffix;
+            if (!userRepository.existsByUsernameIgnoreCase(candidate)) {
+                return candidate;
+            }
+        }
+        return "user_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    private String sanitizeUsernameBase(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String replaced = raw.trim()
+                .replaceAll("[^a-zA-Z0-9_.-]", "_")
+                .replaceAll("_+", "_")
+                .replaceAll("^[._-]+|[._-]+$", "");
+        return replaced.length() > 32 ? replaced.substring(0, 32) : replaced;
     }
 }

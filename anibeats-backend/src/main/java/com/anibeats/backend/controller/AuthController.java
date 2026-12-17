@@ -1,6 +1,7 @@
 package com.anibeats.backend.controller;
 
 import com.anibeats.backend.dto.AuthResponse;
+import com.anibeats.backend.dto.GoogleLoginRequest;
 import com.anibeats.backend.dto.LoginRequest;
 import com.anibeats.backend.dto.LogoutRequest;
 import com.anibeats.backend.dto.MessageResponse;
@@ -39,6 +40,11 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok(authService.login(request));
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<AuthResponse> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request) {
+        return ResponseEntity.ok(authService.loginWithGoogle(request));
     }
 
     @PostMapping("/refresh")

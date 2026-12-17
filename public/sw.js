@@ -2,7 +2,7 @@
  * Caches ONLY app shell, UI scripts/styles, and downloaded cover artwork.
  * Audio bytes are encrypted and stored strictly inside IndexedDB (never cached as plain HTTP MP3 responses).
  */
-const SHELL_CACHE = 'anibeats-shell-v1';
+const SHELL_CACHE = 'anibeats-shell-v2';
 const COVERS_CACHE = 'anibeats-offline-covers-v1';
 
 const APP_SHELL_URLS = [
@@ -104,6 +104,17 @@ function isAudioStreamRequest(url, request) {
   return /\.(mp3|m4a|aac|ogg|opus|wav)(\?|$)/i.test(url.pathname);
 }
 
+function isViteDevOrBypassRequest(url) {
+  const p = url.pathname;
+  if (p === '/sw.js') return true;
+  if (p.startsWith('/src/') || p.startsWith('/node_modules/') || p.startsWith('/@')) return true;
+  if (/\.(tsx?|jsx|mjs\.map|map)$/i.test(p)) return true;
+  if (url.searchParams.has('import') || url.searchParams.has('t') || url.searchParams.has('v')) {
+    return true;
+  }
+  return false;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -139,8 +150,8 @@ self.addEventListener('fetch', (event) => {
   // Only handle same-origin app requests beyond covers
   if (url.origin !== self.location.origin) return;
 
-  // Never cache dynamic API routes in SW shell cache
-  if (url.pathname.startsWith('/api/')) return;
+  // Never cache dynamic API routes or Vite dev/pre-bundled module requests in SW shell cache
+  if (url.pathname.startsWith('/api/') || isViteDevOrBypassRequest(url)) return;
 
   // Navigation requests: NetworkFirst with cached app shell fallback for offline startup
   if (request.mode === 'navigate') {

@@ -11,6 +11,7 @@ public record UserResponse(
         String username,
         String email,
         Role role,
+        String avatarUrl,
         Instant createdAt
 ) {
     public static UserResponse from(User user) {
@@ -19,7 +20,14 @@ public record UserResponse(
                 user.getUsername(),
                 user.getEmail(),
                 user.getRole(),
+                user.getAvatarUrl(),
                 user.getCreatedAt()
         );
+    }
+
+    @Override
+    public String toString() {
+        return "UserResponse{id=" + id + ", username='" + username + "', role=" + role
+                + ", hasAvatar=" + (avatarUrl != null) + ", createdAt=" + createdAt + "}";
     }
 }

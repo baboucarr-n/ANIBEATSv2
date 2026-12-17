@@ -2080,6 +2080,142 @@
     "cavetown": {
       "mbid": "7999a8a1-6cbd-4453-8dd4-ebd03a10e44f",
       "name": "Cavetown"
+    },
+    "osamason": {
+      "mbid": "35214d53-009b-45d9-8a00-6664325b9e2a",
+      "name": "OsamaSon"
+    },
+    "itzy": {
+      "mbid": "bce172fc-51bb-43f7-9a25-b406a0a581d5",
+      "name": "ITZY"
+    },
+    "madvillain": {
+      "mbid": "4e024037-14b7-4aea-99ad-c6ace63b9620",
+      "name": "Madvillain"
+    },
+    "alphadriveone": {
+      "mbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe",
+      "name": "ALPHA DRIVE ONE"
+    },
+    "goodkid": {
+      "mbid": "adab38f4-297d-4af8-9450-4e84697240e7",
+      "name": "Good Kid"
+    },
+    "aiobahn81": {
+      "mbid": "a39cf062-a860-4e22-ac59-1a8ebc65a8ff",
+      "name": "Aiobahn +81"
+    },
+    "turnstile": {
+      "mbid": "7b748dac-f5ce-45a7-9b95-c1d8b5b013ed",
+      "name": "Turnstile"
+    },
+    "tanger": {
+      "mbid": "7d90e27a-b8c3-4194-bc00-7cc05ff220df",
+      "name": "Tanger"
+    },
+    "frankzappa": {
+      "mbid": "e20747e7-55a4-452e-8766-7b985585082d",
+      "name": "Frank Zappa"
+    },
+    "iprevail": {
+      "mbid": "1921c28c-ec61-4725-8e35-38dd656f7923",
+      "name": "I Prevail"
+    },
+    "sylvanesso": {
+      "mbid": "c4593b34-2a94-4e44-ae10-4a0f4c0b4da8",
+      "name": "Sylvan Esso"
+    },
+    "bigthief": {
+      "mbid": "9f81247f-7f57-42f3-a8ba-75bef554e591",
+      "name": "Big Thief"
+    },
+    "enya": {
+      "mbid": "4967c0a1-b9f3-465e-8440-4598fd9fc33c",
+      "name": "Enya"
+    },
+    "deeppurple": {
+      "mbid": "79491354-3d83-40e3-9d8e-7592d58d790a",
+      "name": "Deep Purple"
+    },
+    "bleood": {
+      "mbid": "ce6a32ee-197d-4a59-9dad-37eb21b45c30",
+      "name": "bleood"
+    },
+    "olivertree": {
+      "mbid": "1fa3bded-908f-47be-9784-3c9ef850682b",
+      "name": "Oliver Tree"
+    },
+    "logic": {
+      "mbid": "713e751f-3ddb-4b77-b3b1-9e6f2e953ad5",
+      "name": "Logic"
+    },
+    "petshopboys": {
+      "mbid": "be540c02-7898-4b79-9acc-c8122c7d9e83",
+      "name": "Pet Shop Boys"
+    },
+    "oklou": {
+      "mbid": "13e2db47-3010-48b8-a8b9-667551f37119",
+      "name": "Oklou"
+    },
+    "boa": {
+      "mbid": "ca1dcba2-792c-4550-abf2-7b45396e81ca",
+      "name": "bôa"
+    },
+    "badreligion": {
+      "mbid": "149e6720-4e4a-41a4-afca-6d29083fc091",
+      "name": "Bad Religion"
+    },
+    "mileycyrus": {
+      "mbid": "7e9bd05a-117f-4cce-87bc-e011527a8b18",
+      "name": "Miley Cyrus"
+    },
+    "motorhead": {
+      "mbid": "57961a97-3796-4bf7-9f02-a985a8979ae9",
+      "name": "Motörhead"
+    },
+    "georgemichael": {
+      "mbid": "ccb8f30e-4d71-40c4-8b1d-846dafe73e2c",
+      "name": "George Michael"
+    },
+    "freddiegibbs": {
+      "mbid": "21645c31-fe1c-45a4-955c-3e172b12c3f9",
+      "name": "Freddie Gibbs"
+    },
+    "straykids": {
+      "mbid": "142b343d-bf5a-428c-a64f-6d1a7566bbe9",
+      "name": "Stray Kids"
+    },
+    "duster": {
+      "mbid": "879d43c6-13a8-42f6-b8df-a9b7d50aa9e2",
+      "name": "Duster"
+    },
+    "fionaapple": {
+      "mbid": "a9ee533f-8871-4f62-a6bb-91eb264abc90",
+      "name": "Fiona Apple"
+    },
+    "natkingcole": {
+      "mbid": "fbe054ec-a143-4101-9e9e-64abc5ff5ac9",
+      "name": "Nat King Cole"
+    },
+    "quadeca": {
+      "mbid": "3a4024dc-cc62-4d9b-8bed-c22426136a52",
+      "name": "Quadeca"
+    },
+    "earlsweatshirt": {
+      "mbid": "8b22acd6-20e6-4463-a75c-c14b5cfdb666",
+      "name": "Earl Sweatshirt"
+    },
+    "mybloodyvalentine": {
+      "mbid": "8ca01f46-53ac-4af2-8516-55a909c0905e",
+      "name": "My Bloody Valentine"
+    },
+    "theymightbegiants": {
+      "mbid": "183d6ef6-e161-47ff-9085-063c8b897e97",
+      "name": "They Might Be Giants"
+    },
+    "vampireweekend": {
+      "mbid": "af37c51c-0790-4a29-b995-456f98a6b8c9",
+      "name": "Vampire Weekend"
     }
   },
   "recordings": {
@@ -4926,6 +5062,366 @@
       "title": "Wonderful Dream (Holidays Are Coming)",
       "artist": "Melanie Thornton",
       "artistMbid": "cbd6fd82-f2a4-4275-91bd-6b45de870f11"
+    },
+    "bts::": {
+      "mbid": "9ad58f1e-e977-4599-925f-9fba9f30b48b",
+      "title": "봄날",
+      "artist": "BTS",
+      "artistMbid": "0d79fe8e-ba27-4859-bb8c-2f255f346853"
+    },
+    "eminem::rolemodel": {
+      "mbid": "e5af393e-33c0-472e-b5c9-faf9fec9ef54",
+      "title": "Role Model",
+      "artist": "Eminem",
+      "artistMbid": "b95ce3ff-3d05-4e87-9e01-c97b66af13d4"
+    },
+    "ghost::spoksonat": {
+      "mbid": "52e04ef5-e960-4480-b411-e2e870b690d5",
+      "title": "Spöksonat",
+      "artist": "Ghost",
+      "artistMbid": "2bcf2e02-5bc3-4c76-bf76-41126cb11444"
+    },
+    "hotwire::invisible": {
+      "mbid": "2d9d53d0-356b-408d-b7fd-ed5f6a695e94",
+      "title": "Invisible",
+      "artist": "Hotwire",
+      "artistMbid": "dcf4b3fa-9c3e-46ff-a632-57892ffe058e"
+    },
+    "aawilliams::everydayisexactlythesame": {
+      "mbid": "2710856c-838c-490e-be2e-77203a57cf44",
+      "title": "Every Day Is Exactly the Same",
+      "artist": "A.A. Williams",
+      "artistMbid": "26f28e9b-c0db-44d1-84ca-817f8cf5d249"
+    },
+    "rebeccablack::sugarwatercyanide": {
+      "mbid": "629f7e24-bd9b-48bc-81ac-8d1f7a572bc6",
+      "title": "Sugar Water Cyanide",
+      "artist": "Rebecca Black",
+      "artistMbid": "312c7cc1-9b5c-4406-963b-9f73f50674c0"
+    },
+    "c418::stal": {
+      "mbid": "61e0522d-18d3-48c3-8db4-1d8f9a974633",
+      "title": "Stal",
+      "artist": "C418",
+      "artistMbid": "fac55e3c-d459-45ed-9f9f-f5078d3b3423"
+    },
+    "hanszimmer::looktothestars": {
+      "mbid": "ff2b4a1c-9eae-4a31-a0a6-f38bd4052a7e",
+      "title": "Look to the Stars",
+      "artist": "Hans Zimmer",
+      "artistMbid": "e6de1f3b-6484-491c-88dd-6d619f142abc"
+    },
+    "doublexxposse::schoolofhardknocks": {
+      "mbid": "1556da33-cb14-4982-9fcb-e710f6e606c4",
+      "title": "School of Hard Knocks",
+      "artist": "Double XX Posse",
+      "artistMbid": "502d0652-01fe-4668-a9a2-5c247ce87e5f"
+    },
+    "alphadriveone::borndire": {
+      "mbid": "d4bc095f-49cd-4d00-ac77-98eb514d54ac",
+      "title": "BORN DIRE",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "stevelacy::ohyeah": {
+      "mbid": "4633ac63-8179-41cb-a4b0-11631b28ffa1",
+      "title": "oh yeah?",
+      "artist": "Steve Lacy",
+      "artistMbid": "b29020d6-5dbf-4c99-b16f-c009f8a712ff"
+    },
+    "drake::janicestfu": {
+      "mbid": "e9114896-a5bb-464d-8231-245ccf66ba03",
+      "title": "Janice STFU",
+      "artist": "Drake",
+      "artistMbid": "9fff2f8a-21e6-47de-a2b8-7f449929d43f"
+    },
+    "thechilites::haveyouseenher": {
+      "mbid": "222c8b29-4df5-4d82-870c-0fcfbaf48707",
+      "title": "Have You Seen Her",
+      "artist": "The Chi‐Lites",
+      "artistMbid": "daf21090-1c0f-46e6-bd76-9cd4d6ef7128"
+    },
+    "agustd::huh": {
+      "mbid": "d3def02b-d8c8-46d8-be4b-8175dc9e14a2",
+      "title": "HUH?!",
+      "artist": "Agust D feat. j‐hope",
+      "artistMbid": "f09d2950-e3c6-47b2-b21c-2bad2cd3f616"
+    },
+    "dualipa::trainingseason": {
+      "mbid": "415824fa-6315-4043-aeb0-eb84a9dfa552",
+      "title": "Training Season",
+      "artist": "Dua Lipa",
+      "artistMbid": "6f1a58bf-9b1b-49cf-a44a-6cefad7ae04f"
+    },
+    "umi::whereverur": {
+      "mbid": "ca59803a-d11d-4acc-ada1-69cc83581e5b",
+      "title": "wherever u r",
+      "artist": "UMI ft. V of BTS",
+      "artistMbid": "29037fbf-ca05-4819-9f2b-de685b5b26b0"
+    },
+    "alphadriveone::omg": {
+      "mbid": "0cbeadd1-46bf-45c2-b8b4-5c35ef4998a2",
+      "title": "OMG!",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "stevenprice::theskyisnotthelimit": {
+      "mbid": "15274358-a175-4f25-94c2-74fcde8fab17",
+      "title": "The Sky Is Not the Limit",
+      "artist": "Steven Price",
+      "artistMbid": "ed275a18-d2e8-4abe-b8f2-0c6da9ad676f"
+    },
+    "motopony::kingofdiamonds": {
+      "mbid": "8933a622-56ac-43b4-bda2-377b1005ac35",
+      "title": "King of Diamonds",
+      "artist": "Motopony",
+      "artistMbid": "62384d16-0acd-4857-9483-5ce30809632f"
+    },
+    "aiobahn81::velvetwake": {
+      "mbid": "5502014a-6769-47da-a2bc-041d9e846408",
+      "title": "VELVET WAKE",
+      "artist": "Aiobahn +81",
+      "artistMbid": "a39cf062-a860-4e22-ac59-1a8ebc65a8ff"
+    },
+    "tvgirl::loversrock": {
+      "mbid": "697eea7f-0067-496c-bc50-2921538e2cc4",
+      "title": "Lovers Rock",
+      "artist": "TV Girl",
+      "artistMbid": "38f0c7ac-46eb-49ca-b3ab-c785ccd05a60"
+    },
+    "tobyfox::waterfall": {
+      "mbid": "d0b34301-4d62-499e-9dfd-c919c00adf6d",
+      "title": "Waterfall",
+      "artist": "Toby Fox",
+      "artistMbid": "1c26f82c-b35d-4c8e-a1f4-9c20747495c9"
+    },
+    "depechemode::enjoythesilence": {
+      "mbid": "8caee4aa-bc6e-454d-b8ab-16695a398c75",
+      "title": "Enjoy the Silence",
+      "artist": "Depeche Mode",
+      "artistMbid": "8538e728-ca0b-4321-b7e5-cff6565dd4c0"
+    },
+    "nmixx::superior": {
+      "mbid": "5dffa4ee-cdc7-474d-a48f-39b79f0b1a00",
+      "title": "Superior",
+      "artist": "NMIXX",
+      "artistMbid": "2d623e82-73e2-4179-9c44-e963980f2d58"
+    },
+    "guccihighwaters::nervous": {
+      "mbid": "84b695d2-f1f4-4782-95cd-c4f7e3a55c00",
+      "title": "nervous",
+      "artist": "guccihighwaters",
+      "artistMbid": "b580b305-105c-40d4-a361-580de8973cd0"
+    },
+    "olenka::soldierswaltz": {
+      "mbid": "4dd9952f-1f1b-46be-8426-559830422f5a",
+      "title": "Soldier's Waltz",
+      "artist": "Olenka & the Autumn Lovers",
+      "artistMbid": "c7c21e56-012a-42c0-ac0d-4aa0aaed8845"
+    },
+    "mitski::pinkinthenight": {
+      "mbid": "063877ae-a817-4392-a9f1-3451696e58a5",
+      "title": "Pink in the Night",
+      "artist": "Mitski",
+      "artistMbid": "fa58cf24-0e44-421d-8519-8bf461dcfaa5"
+    },
+    "sushisoucy::ideservetobleed": {
+      "mbid": "e00ecb63-282a-4521-b19e-c0cc5b2743af",
+      "title": "I Deserve to Bleed",
+      "artist": "Sushi Soucy",
+      "artistMbid": "e972d5cd-e9ae-4179-98e6-f8e4a3217034"
+    },
+    "drake::dust": {
+      "mbid": "519a25e7-a8ed-49ef-a716-be474baca793",
+      "title": "Dust",
+      "artist": "Drake",
+      "artistMbid": "9fff2f8a-21e6-47de-a2b8-7f449929d43f"
+    },
+    "jimin::slowdance": {
+      "mbid": "1047dc27-f3d4-4ccd-969b-419e0a68b9d2",
+      "title": "Slow Dance",
+      "artist": "Jimin feat. Sofia Carson",
+      "artistMbid": "d2582c77-6b0f-4b2f-802f-8f3cad1a5fec"
+    },
+    "dualipa::levitating": {
+      "mbid": "957df7c5-9c3a-4dbc-b139-f339f2378986",
+      "title": "Levitating",
+      "artist": "Dua Lipa",
+      "artistMbid": "6f1a58bf-9b1b-49cf-a44a-6cefad7ae04f"
+    },
+    "limpbizkit::breakstuff": {
+      "mbid": "c8e00a85-9f7e-4779-a451-7b6890c5f0b9",
+      "title": "Break Stuff",
+      "artist": "Limp Bizkit",
+      "artistMbid": "8f9d6bb2-dba4-4cca-9967-cc02b9f4820c"
+    },
+    "cigarettesaftersex::apocalypse": {
+      "mbid": "a847bc14-7d8e-4009-ae3c-e7b60ecc71d3",
+      "title": "Apocalypse",
+      "artist": "Cigarettes After Sex",
+      "artistMbid": "34557d8f-ee4a-44ab-ae6e-49bb8ac604d0"
+    },
+    "agustd::sofaraway": {
+      "mbid": "bcd94df0-42e9-489d-a2fc-4f1ee02fb0d9",
+      "title": "so far away",
+      "artist": "Agust D feat. 수란",
+      "artistMbid": "f09d2950-e3c6-47b2-b21c-2bad2cd3f616"
+    },
+    "mylessmith::stargazing": {
+      "mbid": "f3831897-05b8-4b26-a912-b5bd4d36bf20",
+      "title": "Stargazing",
+      "artist": "Myles Smith",
+      "artistMbid": "73d2a9d4-de5d-4bcd-9acb-ddf67dfd71ac"
+    },
+    "maythelordstudio::tellmehowisheaven": {
+      "mbid": "055c05c3-baff-4036-a627-2a5b0ec0850b",
+      "title": "Tell me, how is Heaven",
+      "artist": "May the Lord Studio",
+      "artistMbid": "73475f16-e865-4454-babd-47187caf8780"
+    },
+    "tatemcrae::housewife": {
+      "mbid": "cc71db9c-eadd-4106-9e84-dde283011ec4",
+      "title": "Housewife",
+      "artist": "Tate McRae",
+      "artistMbid": "f9133869-f87c-459c-9aa7-2f176cda7e06"
+    },
+    "sza::shatteredring": {
+      "mbid": "7d4b32ef-73dc-492f-b126-b4dc2cb181a8",
+      "title": "Shattered Ring",
+      "artist": "SZA",
+      "artistMbid": "272989c8-5535-492d-a25c-9f58803e027f"
+    },
+    "karolg::bbywow": {
+      "mbid": "083ef898-e858-452b-b292-497ce07646b0",
+      "title": "BbY WOW",
+      "artist": "KAROL G",
+      "artistMbid": "de22adae-f8ac-414f-b653-b0162611bd60"
+    },
+    "kendricklamar::mortalman": {
+      "mbid": "bc752288-99d1-462f-9cd7-d7047793dae9",
+      "title": "Mortal Man",
+      "artist": "Kendrick Lamar",
+      "artistMbid": "381086ea-f511-4aba-bdf9-71c753dc5077"
+    },
+    "helenefischer::washastdumitmirgemacht": {
+      "mbid": "f4428999-fcda-4eb2-aa30-294d932ed12c",
+      "title": "Was hast du mit mir gemacht",
+      "artist": "Helene Fischer",
+      "artistMbid": "167e1cd2-4a9e-4f34-bcda-2e0acf0a1797"
+    },
+    "justicetameimpalasza::flowerinahurricane": {
+      "mbid": "826635e0-c9fd-4d9a-8910-2dc420803844",
+      "title": "Flower in a Hurricane",
+      "artist": "Justice, Tame Impala, SZA & King Gizzard & The Lizard Wizard",
+      "artistMbid": "860b2707-6153-4e3a-aa57-74d2b42c55b5"
+    },
+    "kimosounds::riseslow": {
+      "mbid": "f231eb72-329d-4985-8dc0-2bb67dae9238",
+      "title": "Rise Slow",
+      "artist": "Kimo Sounds",
+      "artistMbid": "5cd852a1-e63c-4bc1-b25e-f8b93c225c1a"
+    },
+    "sza::omega": {
+      "mbid": "5bf0b612-fda8-4ba2-bab1-fdd26786568c",
+      "title": "Omega",
+      "artist": "SZA",
+      "artistMbid": "272989c8-5535-492d-a25c-9f58803e027f"
+    },
+    "morganwallen::lastthingyouneed": {
+      "mbid": "22a2f1c0-34e9-4f8b-8093-e643ae5ebc03",
+      "title": "Last Thing You Need",
+      "artist": "Morgan Wallen",
+      "artistMbid": "2077273e-eaa1-4f49-903c-f286ededecb9"
+    },
+    "alphadriveone::talktome": {
+      "mbid": "16d6bd98-965b-4ffa-a0a8-261b2ea28f7b",
+      "title": "Talk to me",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "alphadriveone::diamondhour": {
+      "mbid": "795832b3-744a-4d40-9056-a8da70e14ee6",
+      "title": "Diamond Hour",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "jeffdanna::wizardstheme": {
+      "mbid": "65d78062-e130-450c-91a5-66aab0696c22",
+      "title": "Wizards Theme",
+      "artist": "Jeff Danna",
+      "artistMbid": "862b302b-10aa-4800-b1ce-2dd875290198"
+    },
+    "afreekassia::simplesmentecacauinterludio": {
+      "mbid": "b9efd494-6a8e-44e5-b85d-546bba9abfae",
+      "title": "Simplesmente cacau - Interlúdio",
+      "artist": "Afreekassia",
+      "artistMbid": "4508e69e-0054-41e2-ad06-2f324f9e50f9"
+    },
+    "gracieabrams::menlikeyou": {
+      "mbid": "de3bb0ef-b22b-4d52-8ed9-32cc72f1ba68",
+      "title": "Men Like You",
+      "artist": "Gracie Abrams",
+      "artistMbid": "f7441bc7-d7de-4813-a2fc-31a4033d396d"
+    },
+    "alphadriveone::welcomehome": {
+      "mbid": "aade8540-68dd-40e6-ba92-265c83607d57",
+      "title": "WELCOME home",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "alphadriveone::goodlife": {
+      "mbid": "280f8e5e-9309-4cf6-a4bc-5f62fdfb4a96",
+      "title": "Good Life",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "alphadriveone::onemoretime": {
+      "mbid": "134758ac-93b5-4336-af28-ed7229a56bf3",
+      "title": "One More Time",
+      "artist": "ALPHA DRIVE ONE",
+      "artistMbid": "95cf7b8e-4687-487e-95d9-91ef6c2e5abe"
+    },
+    "::climacticreenactment": {
+      "mbid": "a8662dcb-ea51-47d7-b283-992e0f3f5dbb",
+      "title": "Climactic Re-Enactment",
+      "artist": "高田雅史",
+      "artistMbid": "abcb31b8-8aa1-4db9-8b85-2ac3b5f8a836"
+    },
+    "sia::snowman": {
+      "mbid": "dc8dad55-44ac-41d0-986b-c7a5ae3b09e5",
+      "title": "Snowman",
+      "artist": "Sia",
+      "artistMbid": "2f548675-008d-4332-876c-108b0c7ab9c5"
+    },
+    "phoebebridgers::lostboys": {
+      "mbid": "2e7233ff-aa33-47ab-8941-6e15d36e1f45",
+      "title": "Lost Boys",
+      "artist": "Phoebe Bridgers",
+      "artistMbid": "96855c21-b832-4366-ba12-0d2330c36a86"
+    },
+    "pascalmichaelstiefel::killingtwobirds": {
+      "mbid": "b09af4b3-3d3e-43fc-bd04-a7262000d00a",
+      "title": "Killing Two Birds",
+      "artist": "Pascal Michael Stiefel",
+      "artistMbid": "d1a3e943-ff26-4fa6-81b1-9c403f8a634d"
+    },
+    "thepolice::everybreathyoutake": {
+      "mbid": "3e19df7a-3f9a-4d42-adbf-31867646f602",
+      "title": "Every Breath You Take",
+      "artist": "The Police",
+      "artistMbid": "9e0e2b01-41db-4008-bd8b-988977d6019a"
+    },
+    "parkwaydrive::crushed": {
+      "mbid": "8d2e95c1-849f-49db-ae81-6091904ece3a",
+      "title": "Crushed",
+      "artist": "Parkway Drive",
+      "artistMbid": "a436dd02-0549-4c91-b608-df451217fdeb"
+    },
+    "soularchiveroom::makemyfaithreal": {
+      "mbid": "bae3e3c9-a7ef-454e-a04c-9dfe28e6e8fc",
+      "title": "Make My Faith Real",
+      "artist": "SOUL ARCHIVE ROOM & Xyra Vaughn",
+      "artistMbid": "43771ed4-26ce-4dc4-815d-e6cc3b0558f2"
     }
   }
 }

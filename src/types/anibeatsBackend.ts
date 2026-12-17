@@ -5,6 +5,8 @@ export interface BackendUser {
   username: string;
   email: string;
   role: BackendUserRole;
+  avatarUrl?: string | null;
+  displayName?: string | null;
   createdAt: string;
 }
 
