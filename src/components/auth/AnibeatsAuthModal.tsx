@@ -113,6 +113,14 @@ export function AnibeatsAuthModal() {
     [loginWithGoogle]
   );
 
+  const handleGoogleError = useCallback((message: string) => {
+    setFormError(message);
+  }, []);
+
+  const handleGoogleInteractionStart = useCallback(() => {
+    setFormError((prev) => (prev && /google/i.test(prev) ? null : prev));
+  }, []);
+
   if (!authModalMode) {
     return null;
   }
@@ -328,9 +336,10 @@ export function AnibeatsAuthModal() {
 
           <div>
             <GoogleSignInButton
-              mode={authModalMode}
               disabled={submitting}
               onCredential={handleGoogleCredential}
+              onError={handleGoogleError}
+              onInteractionStart={handleGoogleInteractionStart}
             />
 
             <form onSubmit={handleSubmit} className="space-y-2" noValidate>

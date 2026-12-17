@@ -289,4 +289,14 @@
   will-change: transform;
 }
 
+/* Match Google's light-scheme button iframe so dark-mode browsers keep its padding transparent instead of painting white strips */
+.anibeats-gsi-button-slot,
+.anibeats-gsi-button-slot iframe {
+  color-scheme: light;
+}
+
+.anibeats-gsi-button-slot iframe {
+  background-color: transparent;
+}
+
 
