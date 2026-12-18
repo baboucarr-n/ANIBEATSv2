@@ -11,7 +11,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Check, Eye, EyeOff, X } from 'lucide-react';
 import { useAnibeatsAuth } from '../../context/AnibeatsAuthContext';
 import { BACKEND_API_URL } from '../../services/anibeatsBackendApi';
-import { cancelGoogleOneTap, GoogleSignInButton } from './GoogleSignInButton';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import { AfricanGradedRule, OrbitalIdentityMark } from './OrbitalIdentityMark';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
@@ -251,8 +251,6 @@ interface AuthModalDialogProps {
 
 function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
   const {
-    isAuthenticated,
-    isRestoring,
     authModalNotice,
     authModalPrefillEmail,
     pendingPlaybackTrack,
@@ -291,14 +289,19 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
   );
 
   const handleClose = useCallback(() => {
+    submittingRef.current = false;
+    setSubmitting(false);
+    setGoogleSubmitting(false);
     setFormError(null);
     setFieldErrors({});
-    cancelGoogleOneTap();
     closeAuthModal();
   }, [closeAuthModal]);
 
   const handleSelectMode = useCallback(
     (nextMode: ActiveAuthMode) => {
+      submittingRef.current = false;
+      setSubmitting(false);
+      setGoogleSubmitting(false);
       setFormError(null);
       setFieldErrors({});
       if (nextMode === 'login') {
@@ -311,6 +314,9 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
   );
 
   useEffect(() => {
+    submittingRef.current = false;
+    setSubmitting(false);
+    setGoogleSubmitting(false);
     setPassword('');
     setConfirmPassword('');
     setFormError(null);
@@ -319,6 +325,9 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
       setEmail(authModalPrefillEmail);
     }
     return () => {
+      submittingRef.current = false;
+      setSubmitting(false);
+      setGoogleSubmitting(false);
       setFormError(null);
       setFieldErrors({});
     };
@@ -407,8 +416,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
           setFormError(
             result.error || 'Google sign-in failed. Please try again or use email.'
           );
-        } else {
-          cancelGoogleOneTap();
         }
       } finally {
         submittingRef.current = false;
@@ -418,10 +425,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
     },
     [loginWithGoogle]
   );
-
-  const handleGoogleInteractionStart = useCallback(() => {
-    setFormError(null);
-  }, []);
 
   const clearFieldError = (field: string) => {
     if (!fieldErrors[field]) return;
@@ -485,8 +488,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
             setFieldErrors(result.fieldErrors);
           }
           setFormError(result.error || 'Could not create your account. Please try again.');
-        } else {
-          cancelGoogleOneTap();
         }
       } finally {
         setSubmitting(false);
@@ -506,8 +507,6 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
       const result = await login({ email: trimmedEmail, password });
       if (!result.ok) {
         setFormError(result.error || 'Invalid email or password.');
-      } else {
-        cancelGoogleOneTap();
       }
     } finally {
       setSubmitting(false);
@@ -788,14 +787,10 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
             {/* Step 01: Identity */}
             <StepHeading index="01" label="Identity" className="mb-2" />
 
-            {/* Keep GoogleSignInButton mounted across Login/Sign Up switches so One Tap is never re-triggered */}
+            {/* Keep GoogleSignInButton mounted across Login/Sign Up switches and freshly rendered each modal open */}
             <GoogleSignInButton
               disabled={submitting}
-              enableOneTap={Boolean(
-                isOpen && !isAuthenticated && !isRestoring && isConfigured && !submitting
-              )}
               onCredential={handleGoogleCredential}
-              onInteractionStart={handleGoogleInteractionStart}
             />
 
             <form onSubmit={handleSubmit} noValidate>
@@ -959,14 +954,7 @@ function AuthModalDialog({ mode, isOpen }: AuthModalDialogProps) {
 }
 
 export function AnibeatsAuthModal() {
-  const { authModalMode, isAuthenticated } = useAnibeatsAuth();
-
-  // Immediately cancel Google One Tap whenever the modal closes or the user logs in.
-  useEffect(() => {
-    if (!authModalMode || isAuthenticated) {
-      cancelGoogleOneTap();
-    }
-  }, [authModalMode, isAuthenticated]);
+  const { authModalMode } = useAnibeatsAuth();
 
   return (
     <AnimatePresence>
